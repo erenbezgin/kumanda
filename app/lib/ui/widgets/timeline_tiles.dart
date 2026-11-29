@@ -1,0 +1,231 @@
+/// Widgets for the items of a session timeline.
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../l10n/strings.dart';
+import '../../protocol/models.dart';
+import '../../state/timeline.dart';
+import '../format.dart';
+
+class TimelineTile extends StatelessWidget {
+  const TimelineTile({super.key, required this.item});
+
+  final TimelineItem item;
+
+  @override
+  Widget build(BuildContext context) => switch (item) {
+    final MessageItem message when message.role == MessageRole.thought => _ThoughtTile(message),
+    final MessageItem message => _MessageBubble(message),
+    final ToolCallItem tool => ToolCallTile(item: tool),
+    final TurnEndItem end => _TurnEndTile(end.end),
+    final NoticeItem notice => _NoticeTile(notice),
+  };
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble(this.message);
+
+  final MessageItem message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final mine = message.role == MessageRole.user;
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * (mine ? 0.85 : 0.95)),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: mine ? colors.primaryContainer : colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: SelectableText(
+            message.text,
+            style: theme.textTheme.bodyMedium?.copyWith(color: mine ? colors.onPrimaryContainer : null),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThoughtTile extends StatelessWidget {
+  const _ThoughtTile(this.message);
+
+  final MessageItem message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: ExpansionTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        leading: const Icon(Icons.psychology_outlined, size: 20),
+        title: Text(S.thinking, style: theme.textTheme.bodySmall),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        expandedAlignment: Alignment.centerLeft,
+        children: [
+          SelectableText(message.text, style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+        ],
+      ),
+    );
+  }
+}
+
+class ToolCallTile extends StatelessWidget {
+  const ToolCallTile({super.key, required this.item});
+
+  final ToolCallItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final call = item.call;
+    final preview = toolInputPreview(call);
+    final resolution = item.resolution;
+    final (Widget statusIcon, String statusText) = switch (item.status) {
+      _ when item.awaitingApproval => (Icon(Icons.hourglass_top, color: colors.tertiary), S.toolAwaitingApproval),
+      ToolCallStatus.completed => (Icon(Icons.check_circle_outline, color: colors.primary), S.toolCompleted),
+      ToolCallStatus.failed => (Icon(Icons.error_outline, color: colors.error), S.toolFailed),
+      _ => (
+        const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        S.toolRunning,
+      ),
+    };
+    return Card(
+      margin: EdgeInsets.fromLTRB(call.parentToolCallId == null ? 8 : 24, 4, 8, 4),
+      color: colors.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(toolIcon(call.kind)),
+        title: Text(call.name, style: theme.textTheme.titleSmall),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (call.title != call.name)
+              Text(call.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+            if (resolution != null) _Resolution(resolution),
+            if (call.parentToolCallId != null) Text(S.subagent, style: theme.textTheme.labelSmall),
+          ],
+        ),
+        trailing: Tooltip(message: statusText, child: statusIcon),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (preview.isNotEmpty) ...[
+            Text(S.input, style: theme.textTheme.labelMedium),
+            const SizedBox(height: 4),
+            CollapsibleCode(preview),
+          ],
+          if (item.output case final output? when output.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(S.output, style: theme.textTheme.labelMedium),
+            const SizedBox(height: 4),
+            CollapsibleCode(output),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Resolution extends StatelessWidget {
+  const _Resolution(this.resolution);
+
+  final PermissionResolved resolution;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final allowed = resolution.decision == PermissionDecision.allow;
+    final by = S.decidedBy(resolution.decidedBy);
+    final note = resolution.note;
+    final parts = [S.decision(resolution.optionId), if (by.isNotEmpty) by, if (note != null) S.note(note)];
+    return Text(
+      parts.join(' · '),
+      style: theme.textTheme.bodySmall?.copyWith(color: allowed ? theme.colorScheme.primary : theme.colorScheme.error),
+    );
+  }
+}
+
+class _TurnEndTile extends StatelessWidget {
+  const _TurnEndTile(this.end);
+
+  final TurnEnded end;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final duration = end.durationMs == null ? null : formatDuration(end.durationMs!);
+    final reason = S.stopReason(end.stopReason);
+    final (IconData icon, String label, Color color) = switch (end.status) {
+      TurnStatus.cancelledByUser => (Icons.stop_circle_outlined, S.turnCancelled, colors.tertiary),
+      TurnStatus.error => (Icons.error_outline, S.turnFailed, colors.error),
+      _ => (Icons.done_all, S.turnCompleted, colors.outline),
+    };
+    final text = [
+      label,
+      if (reason.isNotEmpty) reason,
+      ?duration,
+      if (end.status == TurnStatus.error) ?end.errorMessage,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          const Expanded(child: Divider()),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Icon(icon, size: 16, color: color)),
+          Flexible(
+            flex: 4,
+            child: Text(text, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: color)),
+          ),
+          const SizedBox(width: 8),
+          const Expanded(child: Divider()),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoticeTile extends StatelessWidget {
+  const _NoticeTile(this.notice);
+
+  final NoticeItem notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final error = notice.kind == NoticeKind.agentError;
+    final text = switch (notice.kind) {
+      NoticeKind.sessionStarted => S.sessionStarted(notice.text ?? ''),
+      NoticeKind.sessionClosed => S.sessionClosedNotice(notice.reason),
+      NoticeKind.agentError => S.agentErrorNotice(notice.text ?? ''),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Container(
+        padding: error ? const EdgeInsets.all(8) : EdgeInsets.zero,
+        decoration: error
+            ? BoxDecoration(color: colors.errorContainer, borderRadius: BorderRadius.circular(8))
+            : null,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(color: error ? colors.onErrorContainer : colors.outline),
+        ),
+      ),
+    );
+  }
+}
