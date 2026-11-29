@@ -1,8 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The bridge is reached over the network (adb reverse, LAN or Tailscale).
+         The camera permission for QR pairing comes from mobile_scanner. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- usesCleartextTraffic: the bridge speaks plain ws:// (bridge/README.md explains the risks).
+         allowBackup=false: the token in secure storage must not end up in cloud backups. -->
     <application
         android:label="kumanda"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true"
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
