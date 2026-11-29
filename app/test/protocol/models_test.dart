@@ -33,7 +33,8 @@ void main() {
     );
     expect(result.protocolVersion, 1);
     expect(result.bridgeVersion, '0.1.0');
-    expect(result.agents, ['claude']);
+    expect(result.agents.single.id, 'claude');
+    expect(result.agents.single.isAvailable, isTrue); // older bridges send bare ids
     expect(result.latestSeq, 57);
     expect(result.replayCount, 16);
     expect(result.replayTruncated, isFalse);
@@ -46,6 +47,29 @@ void main() {
     expect(session.isOpen, isTrue);
     expect(session.createdAt, DateTime.utc(2026, 11, 29, 15, 17, 53, 112));
     expect(session.closedAt, isNull);
+  });
+
+  test('agent statuses (SCHEMA §2)', () {
+    final result = InitializeResult.fromJson(
+      decode('''
+{"agents": [
+  {"id": "claude", "title": "Claude Code", "status": "available", "message": "Hazır"},
+  {"id": "codex", "title": "Codex", "status": "not_installed", "message": "Codex bulunamadı."},
+  {"id": "gemini", "title": "Gemini CLI", "status": "not_logged_in", "message": "GEMINI_API_KEY ayarlanmamış."},
+  {"id": "agy", "title": "Antigravity", "status": "someday"},
+  {"title": "no id"}
+]}'''),
+    );
+    expect(result.agents.map((a) => a.id), ['claude', 'codex', 'gemini', 'agy']);
+    expect(result.agents.map((a) => a.availability), [
+      AgentAvailability.available,
+      AgentAvailability.notInstalled,
+      AgentAvailability.notLoggedIn,
+      AgentAvailability.unknown,
+    ]);
+    expect(result.agents[1].title, 'Codex');
+    expect(result.agents[2].message, 'GEMINI_API_KEY ayarlanmamış.');
+    expect(result.agents[2].isAvailable, isFalse);
   });
 
   group('session/update (SCHEMA §4.1)', () {

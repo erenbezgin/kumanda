@@ -76,6 +76,49 @@ class SessionInfo {
   );
 }
 
+// -------------------------------------------------------------------- agents
+
+enum AgentAvailability {
+  available,
+  notInstalled,
+  notLoggedIn,
+  unknown;
+
+  static AgentAvailability parse(Object? value) => switch (value) {
+    'available' => available,
+    'not_installed' => notInstalled,
+    'not_logged_in' => notLoggedIn,
+    _ => unknown,
+  };
+}
+
+/// One entry of `initialize.agents`: an agent the bridge knows and whether it can run.
+class AgentInfo {
+  const AgentInfo({required this.id, required this.title, required this.availability, this.message = ''});
+
+  /// Accepts the object form and, from older bridges, a bare agent id.
+  static AgentInfo? fromJson(Object? value) {
+    if (value is String) return AgentInfo(id: value, title: value, availability: AgentAvailability.available);
+    if (value is! Json || value['id'] is! String) return null;
+    final id = value['id']! as String;
+    return AgentInfo(
+      id: id,
+      title: optString(value, 'title') ?? id,
+      availability: AgentAvailability.parse(value['status']),
+      message: optString(value, 'message') ?? '',
+    );
+  }
+
+  final String id;
+  final String title;
+  final AgentAvailability availability;
+
+  /// Why it cannot run (or "Hazır"), in the bridge's words.
+  final String message;
+
+  bool get isAvailable => availability == AgentAvailability.available;
+}
+
 // ---------------------------------------------------------------- initialize
 
 class InitializeResult {
@@ -99,7 +142,7 @@ class InitializeResult {
       protocolVersion: optInt(json, 'protocolVersion') ?? 1,
       bridgeName: optString(agentInfo, 'name') ?? 'kumanda-bridge',
       bridgeVersion: optString(agentInfo, 'version') ?? '',
-      agents: [for (final agent in optList(json, 'agents')) if (agent is String) agent],
+      agents: [for (final agent in optList(json, 'agents')) ?AgentInfo.fromJson(agent)],
       sessions: [
         for (final session in optList(json, 'sessions')) SessionInfo.fromJson(asJson(session, 'session')),
       ],
@@ -116,7 +159,7 @@ class InitializeResult {
   final int protocolVersion;
   final String bridgeName;
   final String bridgeVersion;
-  final List<String> agents;
+  final List<AgentInfo> agents;
   final List<SessionInfo> sessions;
   final int latestSeq;
 
