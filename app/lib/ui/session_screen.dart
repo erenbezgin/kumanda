@@ -48,14 +48,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     if (!older && ref.read(bridgeStoreProvider).timeline(_id).historyLoaded) return;
     if (store.isLoadingHistory(_id)) return;
     setState(() => _historyError = null);
-    store.loadHistory(_id, older: older).then<void>(
-      (_) {
-        if (mounted) setState(() {});
-      },
-      onError: (Object e) {
-        if (mounted) setState(() => _historyError = errorText(e));
-      },
-    );
+    store
+        .loadHistory(_id, older: older)
+        .then<void>(
+          (_) {
+            if (mounted) setState(() {});
+          },
+          onError: (Object e) {
+            if (mounted) setState(() => _historyError = errorText(e));
+          },
+        );
     setState(() {}); // show the loading state
   }
 
@@ -70,17 +72,20 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     setState(() => _sending = true);
     // The response only comes when the turn ends; progress arrives as events.
     // Only refusals (busy, closed session) are worth telling the user about.
-    ref.read(bridgeStoreProvider.notifier).prompt(_id, text).then<void>(
-      (_) {},
-      onError: (Object e) {
-        if (!mounted) return;
-        setState(() => _sending = false);
-        if (e is RpcException) {
-          showError(context, errorText(e));
-          if (_prompt.text.isEmpty) _prompt.text = text;
-        }
-      },
-    );
+    ref
+        .read(bridgeStoreProvider.notifier)
+        .prompt(_id, text)
+        .then<void>(
+          (_) {},
+          onError: (Object e) {
+            if (!mounted) return;
+            setState(() => _sending = false);
+            if (e is RpcException) {
+              showError(context, errorText(e));
+              if (_prompt.text.isEmpty) _prompt.text = text;
+            }
+          },
+        );
   }
 
   Future<void> _cancel() async {
@@ -155,9 +160,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
           children: [
             Text(info == null ? _id : folderName(info.cwd)),
             Text(
-              info == null
-                  ? ''
-                  : '${S.agentName(info.agent)} · ${S.sessionState(sessionState.name)}',
+              info == null ? '' : '${S.agentName(info.agent)} · ${S.sessionState(sessionState.name)}',
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -172,55 +175,59 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             ),
         ],
       ),
-      body: Column(
-        children: [
-          const ConnectionBanner(),
-          Expanded(
-            child: ListView.builder(
-              reverse: true, // newest at the bottom, and it stays there as events arrive
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: items.length + 1,
-              itemBuilder: (context, index) {
-                if (index == items.length) return header;
-                final item = items[items.length - 1 - index];
-                return TimelineTile(key: ValueKey(item.seq), item: item);
-              },
-            ),
-          ),
-          if (approvals.isNotEmpty)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    for (final approval in approvals)
-                      ApprovalCard(
-                        key: ValueKey(approval.request.permissionId),
-                        request: approval.request,
-                        sent: approval.sent,
-                        enabled: connected,
-                        onAnswer: (decision, note) => _answer(approval, decision, note),
-                      ),
-                  ],
-                ),
+      // LayoutBuilder: the height left once the keyboard is up, not the screen height.
+      body: LayoutBuilder(
+        builder: (context, constraints) => Column(
+          children: [
+            const ConnectionBanner(),
+            Expanded(
+              child: ListView.builder(
+                reverse: true, // newest at the bottom, and it stays there as events arrive
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                itemCount: items.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == items.length) return header;
+                  final item = items[items.length - 1 - index];
+                  return TimelineTile(key: ValueKey(item.seq), item: item);
+                },
               ),
             ),
-          SafeArea(
-            top: false,
-            child: open
-                ? _PromptBar(
-                    controller: _prompt,
-                    running: running,
-                    canSend: connected && sessionState == SessionState.idle && !_sending,
-                    onSend: _send,
-                    onStop: connected ? _cancel : null,
-                  )
-                : Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+            if (approvals.isNotEmpty)
+              ConstrainedBox(
+                // Leaves room for the prompt bar, so the screen cannot overflow.
+                constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.45),
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final approval in approvals)
+                        ApprovalCard(
+                          key: ValueKey(approval.request.permissionId),
+                          request: approval.request,
+                          sent: approval.sent,
+                          enabled: connected,
+                          onAnswer: (decision, note) => _answer(approval, decision, note),
+                        ),
+                    ],
                   ),
-          ),
-        ],
+                ),
+              ),
+            SafeArea(
+              top: false,
+              child: open
+                  ? _PromptBar(
+                      controller: _prompt,
+                      running: running,
+                      canSend: connected && sessionState == SessionState.idle && !_sending,
+                      onSend: _send,
+                      onStop: connected ? _cancel : null,
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -270,7 +277,10 @@ class _HistoryHeader extends StatelessWidget {
     } else {
       return const SizedBox.shrink();
     }
-    return Padding(padding: const EdgeInsets.all(12), child: Center(child: child));
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Center(child: child),
+    );
   }
 }
 
@@ -324,11 +334,7 @@ class _PromptBar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.filled(
-                  tooltip: S.send,
-                  onPressed: canSend ? onSend : null,
-                  icon: const Icon(Icons.send),
-                ),
+                IconButton.filled(tooltip: S.send, onPressed: canSend ? onSend : null, icon: const Icon(Icons.send)),
               ],
             ),
           ),
