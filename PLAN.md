@@ -88,11 +88,32 @@ seçip oturum başlatma, Write onayının gelmesi, onay beklerken uygulamayı ve
 yeniden başlatınca onayın geri gelmesi, notla reddetme, onaylama (dosya yazıldı),
 oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmedi.
 
+## AŞAMA 3 — ÇOKLU AGENT (uygulandı, telefonda deneme bekliyor)
+
+- **Gemini adapter:** `node gemini.js --acp` (ACP, stdio); `session/request_permission`
+  ortak onay akışına bağlı. Süreç bir Job Object'te: kapatınca ~18 süreçlik ağacın
+  tamamı sonlanıyor (gerçek Gemini ile doğrulandı). Bu makinede Gemini
+  `not_logged_in`: Google hesabıyla giriş bu istemci için artık reddediliyor,
+  `GEMINI_API_KEY` gerekiyor (FINDINGS.md §4).
+- **Codex adapter:** `codex app-server` (stdio JSON-RPC, v2). Komut / dosya / izin
+  onayları ortak akışa çevriliyor; red notu `turn/steer` ile iletiliyor. Yol: config →
+  PATH → npm → masaüstü uygulamasının gömülü exe'si. Windows sandbox sorunu nedeniyle
+  `untrusted` onay + `danger-full-access` (FINDINGS.md §4).
+- `initialize.agents`: her agent için `available` / `not_installed` / `not_logged_in` ve
+  kısa açıklama. Uygulamada kullanılamayanlar gri, nedeni yazıyor.
+- Aynı klasörde birden fazla agent oturumu açılabiliyor; uygulama hem yeni oturumda hem
+  oturum ekranında "Bu klasörde X agent'ı da çalışıyor…" uyarısı gösteriyor.
+- Agent ikonu/rengi: seçicide, oturum listesinde, oturum ekranında ve onay listesinde.
+- Testler: sahte ACP ve sahte Codex app-server süreçleriyle adapter testleri, agent
+  keşfi, stdio katmanı; `bridge/scripts/smoke_agents.py` gerçek Codex ve Claude ile geçti.
+  Emülatörde gerçek Codex: agent seçimi, paylaşılan klasör uyarısı, Shell onay kartı,
+  onaylayınca dosyanın yazılması.
+
 ## Yol haritası
 
 | Aşama | Kapsam |
 |---|---|
-| **AŞAMA 3 — Çoklu agent** | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
+| **AŞAMA 3 — Çoklu agent** (uygulandı) | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
 | **AŞAMA 4 — Onay modları** | Her şeyi sor / dosya düzenlemelerini otomatik onayla / hepsini otomatik onayla. Güvenlik kuralları (hangi araç, hangi yol, hangi komut otomatik geçebilir) ayrıca tasarlanacak. |
 | **AŞAMA 5 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
 | **AŞAMA 6 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |

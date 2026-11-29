@@ -1,12 +1,14 @@
 # kumanda uygulaması (Android)
 
 Bilgisayarınızdaki [köprüye](../bridge/README.md) bağlanıp AI kodlama agent'larını
-(şimdilik **Claude Code**) telefondan yöneten Flutter uygulaması:
+(**Claude Code**, **Codex**, **Gemini CLI**) telefondan yöneten Flutter uygulaması:
 
 - **Eşleştirme:** köprünün terminalde bastığı QR kodu okutun ya da adres ve token'ı
   elle girin. Token telefonda `flutter_secure_storage` ile (Android Keystore) saklanır.
-- **Oturumlar:** aktif ve bitmiş oturumlar, bekleyen onaylar en üstte. Yeni oturumda
-  agent'ı seçip köprünün `allowed_roots` klasörleri içinden bir klasör seçersiniz.
+- **Oturumlar:** aktif ve bitmiş oturumlar, bekleyen onaylar en üstte; her oturumda
+  agent'ın ikonu ve adı. Yeni oturumda agent'ı (köprünün çalıştıramadıkları gri ve
+  nedeniyle) ve köprünün `allowed_roots` klasörleri içinden bir klasör seçersiniz.
+  Aynı klasörde başka agent'lar çalışıyorsa uyarı gösterilir.
 - **Oturum:** canlı mesaj akışı, araç çağrıları kart olarak (girdi, çıktı, onay
   sonucu), prompt kutusu, çalışan işi durdurma, oturumu kapatma.
 - **Onay kartı:** araç adı ve ne yapacağı, kalan süre sayacı, **Onayla** /
