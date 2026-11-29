@@ -28,7 +28,9 @@ Sadece araştır ve yaz, uygulama kodu yazma. Sonuçlar: [FINDINGS.md](FINDINGS.
   test script'iyle doğrula (sadece "merhaba de" gibi zararsız bir prompt).
 - Sonunda her agent için önerilen entegrasyon yolunu içeren bir tablo yap.
 
-## AŞAMA 1 — KÖPRÜ v0 (kullanıcı onay verince başlar)
+## AŞAMA 1 — KÖPRÜ v0 ✅
+
+Kod ve belgeler: [bridge/](bridge/) · protokol: [bridge/SCHEMA.md](bridge/SCHEMA.md)
 
 - `claude-agent-sdk` ile bir proje klasöründe Claude oturumu başlatan servis.
 - Her olayı (mesaj, tool kullanımı, onay isteği, bitiş) ortak bir JSON şemasına
@@ -38,3 +40,26 @@ Sadece araştır ve yaz, uygulama kodu yazma. Sonuçlar: [FINDINGS.md](FINDINGS.
 - **Güvenlik:** varsayılan olarak `127.0.0.1`'e bağlan, ilk çalıştırmada rastgele bir
   token üret ve terminale QR kod olarak bas; token olmadan bağlantı yok.
 - Test için basit bir HTML test sayfası ekle.
+
+Ek gereksinimler (kullanıcı, AŞAMA 1 onayıyla birlikte):
+
+1. **İzinli klasörler:** `bridge/config.toml`'da `allowed_roots`; oturum yalnızca bu
+   klasörlerin içinde açılır, liste boşsa hiç açılmaz. `cli_path` de buradan
+   değiştirilebilir (yoksa FINDINGS'teki sırayla otomatik bulunur).
+2. **İki tür red:** `deny` (Claude'a mesajla bildir, devam etsin) ve `deny_and_stop`
+   (interrupt). Interrupt kaynaklı `error_during_execution` → `cancelled_by_user`,
+   hata değil.
+3. **Bekleyen onaylar SQLite'ta;** istemci yeniden bağlanınca bekleyen onaylar ve son
+   olaylar tekrar gönderilir. Ayarlanabilir süre (varsayılan 10 dk) dolarsa otomatik
+   `deny`.
+4. Oturum kapanınca **alt süreç ağacının tamamı** sonlandırılır.
+5. Ortak olay şeması **ACP kavramlarıyla** adlandırılır ve `bridge/SCHEMA.md`'de
+   belgelenir.
+6. Sanal ortam `bridge/.venv` (gitignore'da), bağımlılıklar `requirements.txt`'te, SDK
+   sdist'ten; çalıştırma talimatı `bridge/README.md`'de.
+7. Kritik kısımlar için pytest (şema dönüşümü, token kontrolü, allowed_roots).
+
+Uçtan uca test (headless Edge ile HTML test sayfası üzerinden, gerçek Claude) geçti:
+oturum başlatma, izinli kök dışı reddi, Write onayını reddetme (notla), bekleyen onay
+varken sayfa yenileme ve onayın geri gelmesi, onaylama, `deny_and_stop` →
+`cancelled_by_user`, oturum kapatınca süreç ağacının ölmesi.
