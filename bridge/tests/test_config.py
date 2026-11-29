@@ -10,6 +10,7 @@ from kumanda_bridge.config import (
     PathNotAllowed,
     find_cli_path,
     is_path_allowed,
+    list_folders,
     load_config,
     parse_config,
     resolve_session_cwd,
@@ -102,6 +103,74 @@ def test_junction_pointing_outside_is_rejected(tree):
     _winapi.CreateJunction(str(tmp / "outside"), str(link))
     with pytest.raises(PathNotAllowed, match="dışında"):
         resolve_session_cwd(str(link), [str(root)])
+
+
+# ------------------------------------------------------------------ folders/list
+
+
+def test_folder_list_without_a_path_returns_the_roots(tree):
+    tmp, root = tree
+    other = tmp / "outside"
+    assert list_folders(None, [str(root), str(other)]) == {
+        "path": None,
+        "parent": None,
+        "folders": [{"name": "projects", "path": str(root)}, {"name": "outside", "path": str(other)}],
+        "truncated": False,
+    }
+    assert list_folders(None, [])["folders"] == []
+
+
+def test_folder_list_shows_visible_subfolders_sorted_by_name(tree):
+    _, root = tree
+    for name in ("Beta", "alpha", ".git"):
+        (root / name).mkdir()
+    result = list_folders(str(root), [str(root)])
+    real = os.path.realpath(root)
+    assert result["path"] == real
+    assert result["parent"] is None  # a root has no parent to go back to
+    assert [f["name"] for f in result["folders"]] == ["alpha", "app", "Beta"]  # no files, no dot folders
+    assert result["folders"][1]["path"] == os.path.join(real, "app")
+    assert result["truncated"] is False
+
+
+def test_folder_list_below_a_root_points_to_its_parent(tree):
+    _, root = tree
+    result = list_folders(str(root / "app"), [str(root)])
+    assert result["parent"] == os.path.realpath(root)
+    assert [f["name"] for f in result["folders"]] == ["src"]
+
+
+def test_folder_list_refuses_paths_outside_the_roots(tree):
+    tmp, root = tree
+    for path in (str(tmp / "outside"), os.path.join(str(root), "..", "outside"), "relative", str(root / "notes.txt")):
+        with pytest.raises(PathNotAllowed):
+            list_folders(path, [str(root)])
+    with pytest.raises(PathNotAllowed, match="allowed_roots"):
+        list_folders(str(root), [])
+
+
+def test_folder_list_is_truncated_at_the_limit(tree):
+    _, root = tree
+    for name in ("a", "b", "c"):
+        (root / "app" / name).mkdir()
+    result = list_folders(str(root / "app"), [str(root)], limit=2)
+    assert [f["name"] for f in result["folders"]] == ["a", "b"]
+    assert result["truncated"] is True
+
+
+@windows_only
+def test_folder_list_skips_hidden_folders_and_links_leading_outside(tree):
+    import _winapi
+    import ctypes
+
+    tmp, root = tree
+    hidden = root / "hidden"
+    hidden.mkdir()
+    assert ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 0x2)  # FILE_ATTRIBUTE_HIDDEN
+    _winapi.CreateJunction(str(tmp / "outside"), str(root / "escape"))
+    _winapi.CreateJunction(str(root / "app"), str(root / "shortcut"))
+    names = [f["name"] for f in list_folders(str(root), [str(root)])["folders"]]
+    assert names == ["app", "shortcut"]
 
 
 # ------------------------------------------------------------------- config file

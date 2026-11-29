@@ -86,6 +86,7 @@ onay istekleri, ardından canlı akış.
 | `session/cancel` | `sessionId` | `{cancelled: bool}` | `-32002` | ACP |
 | `session/close` | `sessionId` | `{}` | `-32002` | uzantı |
 | `session/list` | — | `{sessions: [...]}` (en yeni 50) | — | uzantı |
+| `folders/list` | `path?`: mutlak klasör yolu | `{path, parent, folders: [{name, path}], truncated}` | `-32001` | uzantı |
 
 Ayrıntılar:
 
@@ -104,6 +105,19 @@ Ayrıntılar:
 - **`session/close`**: bekleyen onaylar `deny_and_stop` ile kapanır, çalışan turn
   kesilir, agent süreci **alt süreç ağacıyla birlikte** sonlandırılır (Windows Job
   Object).
+- **`folders/list`**: istemcinin `session/new` için klasör seçtirmesine yarar. `path`
+  verilmezse `allowed_roots` klasörlerini döner (`path` ve `parent` `null`, liste boş
+  olabilir). `path` bir izinli kökün kendisi ya da içindeyse alt klasörlerini ada göre
+  sıralı döner. Gizli klasörler (`.` ile başlayanlar, Windows'ta gizli ya da sistem
+  olanlar) ve izinli köklerin dışına çıkan junction/symlink'ler listelenmez. `parent` bir
+  üst klasördür, kökteyken `null`. En fazla 500 klasör döner, fazlası varsa `truncated`
+  `true` olur. `path` için `session/new`'deki kontrollerin aynısı geçerlidir.
+
+  ```json
+  → {"jsonrpc": "2.0", "id": 5, "method": "folders/list", "params": {"path": "C:\\projeler"}}
+  ← {"jsonrpc": "2.0", "id": 5, "result": {"path": "C:\\projeler", "parent": null,
+     "folders": [{"name": "app", "path": "C:\\projeler\\app"}], "truncated": false}}
+  ```
 
 ### Onay cevabı (sunucunun isteğine JSON-RPC cevabı)
 
@@ -322,7 +336,7 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 **kumanda'nın farkları:**
 
 - Token `initialize` içinde gelir.
-- Yöntemler: `session/close`, `session/list`.
+- Yöntemler: `session/close`, `session/list`, `folders/list`.
 - `params.seq`, `params.ts`.
 - Olay türleri: `session_state`, `turn_end`, `permission_requested`,
   `permission_resolved`, `agent_error`.

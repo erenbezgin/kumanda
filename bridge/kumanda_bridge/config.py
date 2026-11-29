@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ VALID_SETTING_SOURCES = frozenset(DEFAULT_SETTING_SOURCES)
 VALID_PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan"})
 # The Python SDK refuses to run batch shims on Windows (see FINDINGS.md).
 BATCH_SUFFIXES = (".cmd", ".bat", ".ps1")
+# folders/list returns at most this many subfolders.
+MAX_FOLDER_ENTRIES = 500
 
 
 class ConfigError(ValueError):
@@ -100,6 +103,53 @@ def resolve_session_cwd(cwd: object, roots: Sequence[str]) -> str:
     if not is_path_allowed(real, roots):
         raise PathNotAllowed(f"klasör izinli kökler (allowed_roots) dışında: {cwd}")
     return real
+
+
+def _folder_name(path: str) -> str:
+    return os.path.basename(path.rstrip("\\/")) or path  # a drive root like D:\ has no basename
+
+
+def _is_hidden(entry: os.DirEntry[str]) -> bool:
+    if entry.name.startswith("."):
+        return True
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)  # Windows only
+    return bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM))
+
+
+def list_folders(path: object, roots: Sequence[str], limit: int = MAX_FOLDER_ENTRIES) -> dict[str, Any]:
+    """Folders a client can pick for session/new (the ``folders/list`` extension).
+
+    Without a path: the allowed roots themselves. With a path inside a root:
+    its subfolders, sorted by name, without hidden ones and without links
+    that lead outside the roots. ``parent`` is None at a root.
+    """
+    if path is None:
+        folders = [{"name": _folder_name(root), "path": root} for root in roots]
+        return {"path": None, "parent": None, "folders": folders, "truncated": False}
+    real = resolve_session_cwd(path, roots)  # raises PathNotAllowed
+    found: list[dict[str, str]] = []
+    try:
+        with os.scandir(real) as entries:
+            for entry in entries:
+                try:
+                    if _is_hidden(entry) or not entry.is_dir():
+                        continue
+                except OSError:  # broken link, access denied
+                    continue
+                child = os.path.join(real, entry.name)
+                if is_path_allowed(child, roots):
+                    found.append({"name": entry.name, "path": child})
+    except OSError as e:
+        raise PathNotAllowed(f"klasör okunamadı: {path}") from e
+    found.sort(key=lambda folder: folder["name"].casefold())
+    parent = os.path.dirname(real)
+    at_root = parent == real or not is_path_allowed(parent, roots)
+    return {
+        "path": real,
+        "parent": None if at_root else parent,
+        "folders": found[:limit],
+        "truncated": len(found) > limit,
+    }
 
 
 # ----------------------------------------------------------------------- CLI path

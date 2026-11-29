@@ -24,6 +24,7 @@ M_REQUEST_PERMISSION = "session/request_permission"
 # kumanda extensions (not in ACP core)
 M_SESSION_CLOSE = "session/close"
 M_SESSION_LIST = "session/list"
+M_FOLDERS_LIST = "folders/list"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"

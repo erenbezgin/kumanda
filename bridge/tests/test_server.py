@@ -209,6 +209,21 @@ def test_session_outside_allowed_roots_is_refused(env):
             assert peer.response(i)["error"]["code"] == s.PATH_NOT_ALLOWED
 
 
+def test_folders_list_browses_only_inside_allowed_roots(env):
+    make, projects, tmp = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "folders/list")
+        assert [f["path"] for f in peer.response(1)["result"]["folders"]] == [str(projects)]
+        peer.rpc(2, "folders/list", path=str(projects))
+        listing = peer.response(2)["result"]
+        assert [f["name"] for f in listing["folders"]] == ["app"]
+        assert listing["parent"] is None
+        peer.rpc(3, "folders/list", path=str(tmp / "outside"))
+        assert peer.response(3)["error"]["code"] == s.PATH_NOT_ALLOWED
+
+
 def test_empty_allowed_roots_refuses_every_session(env):
     make, projects, _ = env
     with make(roots=()) as client, client.websocket_connect("/ws") as ws:

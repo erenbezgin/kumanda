@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from . import __version__
 from . import schema as s
-from .config import Config, PathNotAllowed
+from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, SessionBusy, SessionClosed, SessionNotFound
 from .hub import Connection, Hub
 from .permissions import BY_CLIENT, Decision
@@ -83,6 +83,7 @@ class ClientConnection:
             s.M_SESSION_CANCEL: self._session_cancel,
             s.M_SESSION_CLOSE: self._session_close,
             s.M_SESSION_LIST: self._session_list,
+            s.M_FOLDERS_LIST: self._folders_list,
         }
 
     # ----------------------------------------------------------- transport
@@ -284,6 +285,13 @@ class ClientConnection:
 
     async def _session_list(self, params: dict[str, Any]) -> Any:
         return {"sessions": self.bridge.manager.list_sessions()}
+
+    async def _folders_list(self, params: dict[str, Any]) -> Any:
+        try:
+            # Off the event loop: listing a folder on a slow or network drive can block.
+            return await asyncio.to_thread(list_folders, params.get("path"), self.bridge.config.allowed_roots)
+        except PathNotAllowed as e:
+            raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
 
 
 def create_app(bridge: Bridge) -> FastAPI:
