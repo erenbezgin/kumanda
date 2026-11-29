@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kumanda köprü testi</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --fg: #1c2230; --muted: #687187; --card: #ffffff; --line: #dce0e8;
+    --accent: #2f6fec; --ok: #1d8a4e; --warn: #a86400; --bad: #c23b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #13161b; --fg: #e5e8ee; --muted: #98a1b3; --card: #1c2028; --line: #2c323c;
+      --accent: #6c9bff; --ok: #46c07f; --warn: #e0a23c; --bad: #ef6b6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input, textarea, select, button { font: inherit; color: inherit; }
+  input, textarea, select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+  .grow { flex: 1 1 220px; }
+  textarea { width: 100%; min-height: 72px; resize: vertical; }
+  button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ok { border-color: var(--ok); color: var(--ok); }
+  button.warn { border-color: var(--warn); color: var(--warn); }
+  button.bad { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.on { color: var(--ok); border-color: var(--ok); }
+  .muted { color: var(--muted); }
+  .error { color: var(--bad); }
+  #permissions { display: grid; gap: 8px; }
+  .perm { border: 1px solid var(--warn); border-radius: 10px; padding: 10px; display: grid; gap: 6px; min-width: 0; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 ui-monospace, Consolas, monospace;
+        background: var(--bg); border-radius: 6px; padding: 6px; max-height: 240px; overflow: auto; }
+  .log { display: grid; max-height: 60vh; overflow: auto; }
+  .ev { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+  .ev .seq { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .ev .kind { font-weight: 600; font-size: 12px; }
+  .ev .body { white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>kumanda · köprü test sayfası</h1>
+    <span id="status" class="pill">bağlı değil</span>
+  </header>
+
+  <section class="card">
+    <h2>Bağlantı</h2>
+    <div class="row">
+      <input id="token" class="grow" type="password" placeholder="Token" autocomplete="off" spellcheck="false">
+      <button id="connect" class="primary">Bağlan</button>
+      <button id="disconnect" disabled>Bağlantıyı kes</button>
+    </div>
+    <div id="conn-info" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>Oturum</h2>
+    <div class="row">
+      <input id="cwd" class="grow" placeholder="Proje klasörü (allowed_roots içinde), ör. C:/projeler/app" spellcheck="false">
+      <button id="new-session" disabled>Oturum başlat</button>
+    </div>
+    <div class="row">
+      <select id="session-select" class="grow"></select>
+      <button id="cancel" disabled>Durdur</button>
+      <button id="close-session" class="bad" disabled>Oturumu kapat</button>
+    </div>
+    <div id="session-info" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>Prompt</h2>
+    <textarea id="prompt" placeholder="Claude'dan ne istiyorsun?"></textarea>
+    <div class="row">
+      <button id="send" class="primary" disabled>Gönder</button>
+      <span id="prompt-info" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Bekleyen onaylar</h2>
+    <div id="permissions"><span class="muted">yok</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Olaylar</h2>
+    <div id="log" class="log"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+const state = {
+  ws: null, nextId: 1, lastSeq: null, connected: false, current: null,
+  sessions: new Map(), pending: new Map(), calls: new Map(), events: [],
+};
+window.kumandaTest = state; // read by automated end-to-end tests
+
+// Agent output is untrusted: everything is rendered with textContent, never as HTML.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("data-")) node.setAttribute(key, value);
+    else node[key] = value;
+  }
+  for (const child of children) if (child != null) node.append(child);
+  return node;
+}
+
+// The pairing URL carries the token in #token=... (never sent to the server); drop it from the address bar.
+(function readTokenFromHash() {
+  const match = /(?:^|[#&])token=([^&]+)/.exec(location.hash);
+  if (match) {
+    $("#token").value = decodeURIComponent(match[1]);
+    history.replaceState(null, "", location.pathname);
+  }
+})();
+
+function setStatus(text, on) {
+  const pill = $("#status");
+  pill.textContent = text;
+  pill.classList.toggle("on", !!on);
+}
+
+function refreshButtons() {
+  const connected = state.connected;
+  const session = state.current && state.sessions.get(state.current);
+  const open = !!session && session.state !== "closed";
+  $("#connect").disabled = connected;
+  $("#disconnect").disabled = !connected;
+  $("#new-session").disabled = !connected;
+  $("#send").disabled = !(connected && open && session.state === "idle");
+  $("#cancel").disabled = !(connected && open && session.state === "running");
+  $("#close-session").disabled = !(connected && open);
+  $("#session-info").textContent = session ? `${session.state} · ${session.cwd || ""}` : "";
+}
+
+function send(message) { state.ws.send(JSON.stringify(message)); }
+
+function call(method, params) {
+  const id = state.nextId++;
+  return new Promise((resolve, reject) => {
+    state.calls.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+
+function connect() {
+  const token = $("#token").value.trim();
+  if (!token) { logLine("Token gerekli", true); return; }
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  state.ws = ws;
+  setStatus("bağlanıyor…");
+  ws.onopen = () => {
+    call("initialize", {
+      token, lastSeq: state.lastSeq, clientInfo: { name: "kumanda-test-page", version: "0.1.0" },
+    }).then(onInitialized, (e) => logLine(`initialize: ${e.message}`, true));
+  };
+  ws.onmessage = (event) => handle(JSON.parse(event.data));
+  ws.onclose = (event) => {
+    state.connected = false;
+    setStatus(`kapalı (${event.code}${event.reason ? " " + event.reason : ""})`);
+    for (const pending of state.calls.values()) pending.reject(new Error("bağlantı kapandı"));
+    state.calls.clear();
+    refreshButtons();
+  };
+}
+
+function onInitialized(result) {
+  state.connected = true;
+  setStatus("bağlı", true);
+  const replay = result.replay;
+  $("#conn-info").textContent =
+    `${result.agentInfo.name} ${result.agentInfo.version} · son seq ${result.latestSeq}` +
+    ` · tekrar gönderilen olay ${replay.count}${replay.truncated ? " (eskiler kısaltıldı)" : ""}` +
+    ` · bekleyen onay ${result.pendingPermissions}`;
+  for (const session of result.sessions) upsertSession(session.sessionId, session);
+  if (!state.current) {
+    const open = result.sessions.find((s) => s.state !== "closed");
+    if (open) selectSession(open.sessionId);
+  }
+  refreshButtons();
+}
+
+function handle(message) {
+  if (message.method === "session/update") return onUpdate(message.params);
+  if (message.method === "session/request_permission") return onPermissionRequest(message.id, message.params);
+  if (message.id != null && state.calls.has(message.id)) {
+    const pending = state.calls.get(message.id);
+    state.calls.delete(message.id);
+    if (message.error) pending.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+    else pending.resolve(message.result);
+    return;
+  }
+  if (message.error) logLine(`${message.error.code}: ${message.error.message}`, true);
+}
+
+function upsertSession(id, patch) {
+  const session = Object.assign(state.sessions.get(id) || { sessionId: id }, patch);
+  state.sessions.set(id, session);
+  const select = $("#session-select");
+  let option = [...select.options].find((o) => o.value === id);
+  if (!option) { option = el("option", { value: id }); select.append(option); }
+  option.textContent = `${id.slice(0, 13)}… · ${session.state} · ${session.cwd || ""}`;
+  refreshButtons();
+}
+
+function selectSession(id) {
+  state.current = id;
+  $("#session-select").value = id;
+  refreshButtons();
+}
+
+function onUpdate(params) {
+  if (state.lastSeq != null && params.seq <= state.lastSeq) return; // already seen
+  state.lastSeq = params.seq;
+  state.events.push(params);
+  const update = params.update;
+  if (update.sessionUpdate === "session_state") {
+    upsertSession(params.sessionId, { state: update.state, ...(update.cwd ? { cwd: update.cwd } : {}) });
+  } else if (update.sessionUpdate === "permission_resolved") {
+    dropPermission(update.permissionId);
+  }
+  logEvent(params);
+}
+
+function summarize(u) {
+  switch (u.sessionUpdate) {
+    case "user_message_chunk":
+    case "agent_message_chunk":
+    case "agent_thought_chunk":
+      return u.content && u.content.text;
+    case "tool_call":
+      return `${u.title} [${u.kind}]`;
+    case "tool_call_update": {
+      const text = (u.content || []).map((c) => c.content && c.content.text).filter(Boolean).join("\n");
+      return `${u.toolCallId} → ${u.status}${text ? "\n" + text : ""}`;
+    }
+    case "session_state":
+      return `${u.state}${u.reason ? ` (${u.reason})` : ""}${u.message ? `: ${u.message}` : ""}`;
+    case "turn_end":
+      return `${u.status} · stopReason=${u.stopReason}` +
+        (u.errorMessage ? ` · ${u.errorMessage}` : "") +
+        (typeof u.costUsd === "number" ? ` · $${u.costUsd.toFixed(4)}` : "");
+    case "permission_requested":
+      return u.toolCall.title;
+    case "permission_resolved":
+      return `${u.optionId} (${u.decidedBy})${u.note ? ` · ${u.note}` : ""}`;
+    case "agent_error":
+      return u.message;
+    default:
+      return JSON.stringify(u);
+  }
+}
+
+function appendLog(node) {
+  const log = $("#log");
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+  log.append(node);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function logEvent(params) {
+  const u = params.update;
+  appendLog(el("div", { class: "ev", "data-kind": u.sessionUpdate },
+    el("span", { class: "seq", text: `#${params.seq}` }),
+    el("div", {},
+      el("div", { class: "kind", text: `${u.sessionUpdate} · ${params.sessionId.slice(0, 13)}…` }),
+      el("div", { class: "body", text: summarize(u) || "" }))));
+}
+
+function logLine(text, isError) {
+  appendLog(el("div", { class: "ev" },
+    el("span", { class: "seq", text: "—" }),
+    el("div", { class: isError ? "error" : "muted", text })));
+}
+
+function onPermissionRequest(id, params) {
+  if (state.pending.has(id)) return; // re-sent after a reconnect
+  state.pending.set(id, params);
+  renderPermissions();
+}
+
+function dropPermission(id) {
+  if (state.pending.delete(id)) renderPermissions();
+}
+
+function answer(id, optionId, note) {
+  const result = { outcome: { outcome: "selected", optionId } };
+  if (note) result.message = note;
+  send({ jsonrpc: "2.0", id, result });
+  const card = [...document.querySelectorAll(".perm")].find((c) => c.dataset.id === id);
+  if (card) card.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+}
+
+function renderPermissions() {
+  const box = $("#permissions");
+  box.replaceChildren();
+  if (!state.pending.size) { box.append(el("span", { class: "muted", text: "yok" })); return; }
+  for (const [id, p] of state.pending) {
+    const note = el("input", { class: "grow perm-note", placeholder: "Not (reddederken Claude'a iletilir)" });
+    box.append(el("div", { class: "perm", "data-id": id, "data-tool": p.toolCall.toolName || "" },
+      el("strong", { text: p.toolCall.title }),
+      el("div", { class: "muted", text:
+        `${p.toolCall.toolName || ""} · ${p.sessionId.slice(0, 13)}… · son: ${new Date(p.expiresAt).toLocaleTimeString()}` }),
+      el("pre", { text: JSON.stringify(p.toolCall.rawInput, null, 2) }),
+      el("div", { class: "row" }, note),
+      el("div", { class: "row" },
+        el("button", { class: "ok", "data-option": "allow", text: "İzin ver",
+          onclick: () => answer(id, "allow") }),
+        el("button", { class: "warn", "data-option": "deny", text: "Reddet (devam etsin)",
+          onclick: () => answer(id, "deny", note.value.trim()) }),
+        el("button", { class: "bad", "data-option": "deny_and_stop", text: "Reddet ve durdur",
+          onclick: () => answer(id, "deny_and_stop", note.value.trim()) }))));
+  }
+}
+
+$("#connect").onclick = connect;
+$("#disconnect").onclick = () => state.ws && state.ws.close(1000, "kullanici");
+$("#session-select").onchange = (event) => selectSession(event.target.value);
+$("#new-session").onclick = async () => {
+  try {
+    const r = await call("session/new", { cwd: $("#cwd").value.trim() });
+    upsertSession(r.sessionId, { cwd: r.cwd, state: "idle" });
+    selectSession(r.sessionId);
+  } catch (e) {
+    logLine(`session/new: ${e.message} (${e.code})`, true);
+  }
+};
+$("#send").onclick = async () => {
+  const text = $("#prompt").value.trim();
+  if (!text || !state.current) return;
+  $("#prompt").value = "";
+  $("#prompt-info").textContent = "çalışıyor…";
+  try {
+    const r = await call("session/prompt", { sessionId: state.current, prompt: [{ type: "text", text }] });
+    $("#prompt-info").textContent = `bitti: ${r.status} (${r.stopReason})`;
+  } catch (e) {
+    $("#prompt-info").textContent = "";
+    logLine(`session/prompt: ${e.message} (${e.code})`, true);
+  }
+};
+$("#cancel").onclick = () => call("session/cancel", { sessionId: state.current }).catch((e) => logLine(e.message, true));
+$("#close-session").onclick = () => call("session/close", { sessionId: state.current }).catch((e) => logLine(e.message, true));
+refreshButtons();
+</script>
+</body>
+</html>
