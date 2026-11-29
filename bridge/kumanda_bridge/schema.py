@@ -14,6 +14,10 @@ from typing import Any
 PROTOCOL_VERSION = 1
 JSONRPC_VERSION = "2.0"
 
+# Agents the bridge can start: initialize.agents and session/new's agent parameter.
+AGENT_CLAUDE = "claude"
+AGENTS = (AGENT_CLAUDE,)
+
 # ---------------------------------------------------------------- method names
 M_INITIALIZE = "initialize"
 M_SESSION_NEW = "session/new"

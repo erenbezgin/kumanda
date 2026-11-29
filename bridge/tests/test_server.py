@@ -224,6 +224,18 @@ def test_folders_list_browses_only_inside_allowed_roots(env):
         assert peer.response(3)["error"]["code"] == s.PATH_NOT_ALLOWED
 
 
+def test_session_new_accepts_only_supported_agents(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        assert peer.initialize()["agents"] == ["claude"]
+        peer.rpc(1, "session/new", cwd=str(projects), agent="claude")
+        assert peer.response(1)["result"]["sessionId"].startswith("sess_")
+        peer.rpc(2, "session/new", cwd=str(projects), agent="gemini")
+        error = peer.response(2)["error"]
+        assert error["code"] == s.INVALID_PARAMS and "gemini" in error["message"]
+
+
 def test_empty_allowed_roots_refuses_every_session(env):
     make, projects, _ = env
     with make(roots=()) as client, client.websocket_connect("/ws") as ws:

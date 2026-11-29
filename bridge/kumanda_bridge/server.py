@@ -173,7 +173,7 @@ class ClientConnection:
                 {
                     "protocolVersion": s.PROTOCOL_VERSION,
                     "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": __version__},
-                    "agents": ["claude"],
+                    "agents": list(s.AGENTS),
                     "sessions": manager.list_sessions(),
                     "latestSeq": store.latest_seq(),
                     "replay": {"count": len(replay), "truncated": missed > len(replay)},
@@ -257,6 +257,9 @@ class ClientConnection:
         raise s.RpcError(s.INVALID_REQUEST, "already initialized")
 
     async def _session_new(self, params: dict[str, Any]) -> Any:
+        agent = params.get("agent")
+        if agent is not None and agent not in s.AGENTS:
+            raise s.RpcError(s.INVALID_PARAMS, f"unknown agent {agent!r}; supported: {', '.join(s.AGENTS)}")
         try:
             return await self.bridge.manager.new_session(params.get("cwd"))
         except PathNotAllowed as e:

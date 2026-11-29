@@ -71,6 +71,8 @@ Cevap:
 }}
 ```
 
+`agents` köprünün başlatabildiği agent'lardır (şimdilik yalnızca `claude`).
+
 Cevaptan hemen sonra sırasıyla şunlar gelir: kaçırılan olaylar (replay), bekleyen
 onay istekleri, ardından canlı akış.
 
@@ -81,7 +83,7 @@ onay istekleri, ardından canlı akış.
 | Yöntem | Parametreler | Sonuç | Hatalar | |
 |---|---|---|---|---|
 | `initialize` | bölüm 2 | bölüm 2 | `-32000` | ACP (+token) |
-| `session/new` | `cwd`: mutlak klasör yolu | `{sessionId, cwd}` (`cwd` gerçek yol) | `-32001`, `-32004` | ACP |
+| `session/new` | `cwd`: mutlak klasör yolu, `agent?` | `{sessionId, cwd}` (`cwd` gerçek yol) | `-32001`, `-32004`, `-32602` | ACP (+`agent`) |
 | `session/prompt` | `sessionId`, `prompt`: ContentBlock[] | **Turn bitince**: `{stopReason, status}` | `-32002`, `-32003`, `-32602` | ACP |
 | `session/cancel` | `sessionId` | `{cancelled: bool}` | `-32002` | ACP |
 | `session/close` | `sessionId` | `{}` | `-32002` | uzantı |
@@ -94,7 +96,8 @@ Ayrıntılar:
 - **`session/new`**: `cwd` config'teki `allowed_roots` klasörlerinden birinin kendisi
   ya da içinde olmalı. Göreli yol, var olmayan klasör, `..` ile dışarı çıkma, dışarıyı
   gösteren junction/symlink, liste boşken herhangi bir yol: hepsi `-32001` ile
-  reddedilir.
+  reddedilir. `agent` (**uzantı**, isteğe bağlı) `initialize` cevabındaki `agents`
+  listesinden biri olmalıdır, yoksa `-32602`. Verilmezse `claude`.
 - **`session/prompt`**: `prompt` şimdilik yalnızca `{"type": "text", "text": "..."}`
   bloklarından oluşabilir. Bir oturumda aynı anda tek prompt çalışır, ikincisi
   `-32003` alır. ACP'de olduğu gibi cevap turn bittiğinde gelir. İstemci bu arada
@@ -349,7 +352,7 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 - `params.seq`, `params.ts`.
 - Olay türleri: `session_state`, `turn_end`, `permission_requested`,
   `permission_resolved`, `agent_error`.
-- Alanlar: `toolName`, `parentToolCallId`.
+- Alanlar: `toolName`, `parentToolCallId`, `session/new`'deki `agent`.
 - Onay cevabındaki `message`.
 - `deny_and_stop` seçeneği.
 - Prompt cevabındaki `status`.
