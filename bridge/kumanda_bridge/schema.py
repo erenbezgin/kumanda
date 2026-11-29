@@ -68,6 +68,7 @@ STATUS_CANCELLED_BY_USER = "cancelled_by_user"
 STATUS_ERROR = "error"
 
 # ------------------------------------------------------------ tool call kinds
+TOOL_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"})
 TOOL_KIND_BY_NAME = {
     "Read": "read",
     "NotebookRead": "read",

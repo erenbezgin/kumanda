@@ -4,6 +4,9 @@ import json
 import subprocess
 import sys
 
+sys.stdin.reconfigure(encoding="utf-8")  # real agents speak UTF-8 on their pipes
+sys.stdout.reconfigure(encoding="utf-8")
+
 
 def send(message):
     sys.stdout.write(json.dumps(message) + "\n")

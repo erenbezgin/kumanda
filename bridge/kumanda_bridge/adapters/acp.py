@@ -1,0 +1,110 @@
+"""ACP adapter: an agent that speaks the Agent Client Protocol on stdio (``gemini --acp``).
+
+The bridge is the ACP client. It advertises no file system or terminal
+capabilities, so the agent uses its own tools and asks for approval through
+``session/request_permission``, which goes into the common approval flow.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Mapping
+from typing import Any
+
+from .. import schema as s
+from ..errors import AgentStartError
+from . import acp_convert as convert
+from .stdio_rpc import RpcPeerError, UnsupportedRequest
+from .rpc_session import RpcAgentSession
+
+log = logging.getLogger(__name__)
+
+ACP_PROTOCOL_VERSION = 1
+AUTH_REQUIRED = -32000
+API_KEY_METHOD = "gemini-api-key"
+
+
+class AcpSession(RpcAgentSession):
+    agent = "acp"
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.agent_session_id: str | None = None
+        self.auth_methods: list[str] = []
+
+    def peer_argv(self) -> list[str]:
+        return [*self.command, "--acp"]
+
+    async def handshake(self) -> None:
+        assert self.peer is not None
+        info = await self.peer.request("initialize", {
+            "protocolVersion": ACP_PROTOCOL_VERSION,
+            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
+        }, timeout=60)
+        if isinstance(info, Mapping):
+            self.auth_methods = [m.get("id") for m in info.get("authMethods") or [] if isinstance(m, Mapping)]
+        try:
+            created = await self._new_session()
+        except RpcPeerError as e:
+            if e.code != AUTH_REQUIRED or not self._can_use_api_key():
+                raise AgentStartError(f"{self.agent}: {e.message}") from e
+            try:
+                await self.peer.request("authenticate", {"methodId": API_KEY_METHOD}, timeout=60)
+                created = await self._new_session()
+            except RpcPeerError as e2:
+                raise AgentStartError(f"{self.agent}: {e2.message}") from e2
+        self.agent_session_id = str(created.get("sessionId")) if isinstance(created, Mapping) else None
+        if not self.agent_session_id:
+            raise AgentStartError(f"{self.agent}: session/new returned no sessionId")
+        self.agent_info({"agentSessionId": self.agent_session_id})
+
+    async def _new_session(self) -> Any:
+        assert self.peer is not None
+        return await self.peer.request("session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=120)
+
+    def _can_use_api_key(self) -> bool:
+        env = self.peer_env() or os.environ
+        return API_KEY_METHOD in self.auth_methods and bool(env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY"))
+
+    async def run_turn(self, text: str) -> dict[str, Any]:
+        assert self.peer is not None
+        try:
+            result = await self.peer.request("session/prompt", {
+                "sessionId": self.agent_session_id,
+                "prompt": [{"type": "text", "text": text}],
+            })
+        except RpcPeerError as e:
+            if self.interrupted:
+                return convert.turn_end(None, interrupted=True)
+            return {"sessionUpdate": s.TURN_END, "status": s.STATUS_ERROR, "stopReason": None, "isError": True,
+                    "errorMessage": s.truncate_text(e.message, 2000)}
+        return convert.turn_end(result, interrupted=self.interrupted)
+
+    async def interrupt(self) -> None:
+        if self.peer is not None:
+            self.peer.notify("session/cancel", {"sessionId": self.agent_session_id})
+
+    def on_notification(self, method: str, params: dict[str, Any]) -> None:
+        if method != "session/update" or params.get("sessionId") != self.agent_session_id:
+            return
+        update = params.get("update")
+        if isinstance(update, Mapping):
+            for converted in convert.convert_update(update):
+                self.emit(converted)
+
+    async def on_request(self, method: str, params: dict[str, Any]) -> Any:
+        if method != "session/request_permission":
+            raise UnsupportedRequest(method)  # fs/*, terminal/*: not advertised
+        raw = params.get("toolCall")
+        tool_call = convert.tool_call(raw if isinstance(raw, Mapping) else {})
+        decision = await self.ask_permission(tool_call)
+        outcome = convert.permission_outcome(params.get("options"), decision.option_id)
+        if decision.option_id == s.OPTION_DENY_AND_STOP and self.peer is not None:
+            # ACP: the client cancels the turn and answers pending requests with "cancelled".
+            self.peer.notify("session/cancel", {"sessionId": self.agent_session_id})
+        return outcome
+
+
+class GeminiSession(AcpSession):
+    agent = "gemini"
