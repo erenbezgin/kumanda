@@ -17,6 +17,12 @@ import 'timeline.dart';
 /// Sessions, timelines and pending approvals. Reading it starts the connection.
 final bridgeStoreProvider = NotifierProvider<BridgeStore, BridgeState>(BridgeStore.new);
 
+/// Whether two bridge paths name the same folder (Windows: case and slashes do not matter).
+bool sameFolder(String a, String b) {
+  String norm(String path) => path.replaceAll('/', r'\').replaceAll(RegExp(r'\\+$'), '').toLowerCase();
+  return a.isNotEmpty && norm(a) == norm(b);
+}
+
 /// An approval request still waiting for its `permission_resolved`.
 class PendingApproval {
   const PendingApproval(this.request, {this.sent});
@@ -32,7 +38,7 @@ class BridgeState {
     this.sessions = const {},
     this.timelines = const {},
     this.approvals = const {},
-    this.agents = const ['claude'],
+    this.agents = const [],
     this.permissionTimeout = const Duration(minutes: 10),
     this.bridgeVersion = '',
   });
@@ -42,7 +48,7 @@ class BridgeState {
 
   /// By permission id, oldest first.
   final Map<String, PendingApproval> approvals;
-  final List<String> agents;
+  final List<AgentInfo> agents;
   final Duration permissionTimeout;
   final String bridgeVersion;
 
@@ -55,6 +61,19 @@ class BridgeState {
 
   SessionTimeline timeline(String sessionId) => timelines[sessionId] ?? SessionTimeline.empty;
 
+  AgentInfo? agent(String id) {
+    for (final agent in agents) {
+      if (agent.id == id) return agent;
+    }
+    return null;
+  }
+
+  /// Other open sessions working in [cwd] (agents there may change the same files).
+  List<SessionInfo> openSessionsIn(String cwd, {String? except}) => [
+    for (final session in sessions.values)
+      if (session.isOpen && session.sessionId != except && sameFolder(session.cwd, cwd)) session,
+  ];
+
   List<PendingApproval> approvalsFor(String sessionId) =>
       [for (final approval in approvals.values) if (approval.request.sessionId == sessionId) approval];
 
@@ -62,7 +81,7 @@ class BridgeState {
     Map<String, SessionInfo>? sessions,
     Map<String, SessionTimeline>? timelines,
     Map<String, PendingApproval>? approvals,
-    List<String>? agents,
+    List<AgentInfo>? agents,
     Duration? permissionTimeout,
     String? bridgeVersion,
   }) => BridgeState(
@@ -129,7 +148,7 @@ class BridgeStore extends Notifier<BridgeState> {
   void _onConnected(InitializeResult result) {
     state = state.copyWith(
       sessions: {for (final session in result.sessions) session.sessionId: session},
-      agents: result.agents.isEmpty ? null : result.agents,
+      agents: result.agents,
       permissionTimeout: result.permissionTimeout,
       bridgeVersion: result.bridgeVersion,
       timelines: result.replayTruncated

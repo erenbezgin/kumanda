@@ -121,6 +121,35 @@ void main() {
     expect(state().approvals['perm_c']!.sent, isNull);
   });
 
+  test('agent statuses arrive with initialize; open sessions sharing a folder are found', () async {
+    final socket = bridge.sockets.last;
+    socket.push({
+      'jsonrpc': '2.0',
+      'id': socket.initialize['id'],
+      'result': {
+        'latestSeq': 0,
+        'replay': {'count': 0, 'truncated': false},
+        'pendingPermissions': 0,
+        'agents': [
+          {'id': 'claude', 'title': 'Claude Code', 'status': 'available', 'message': 'Hazır'},
+          {'id': 'codex', 'title': 'Codex', 'status': 'not_installed', 'message': 'yok'},
+        ],
+        'sessions': [
+          {...session('a', 'idle'), 'agent': 'claude', 'cwd': r'C:\projeler\app'},
+          {...session('b', 'running'), 'agent': 'codex', 'cwd': 'c:/Projeler/App/'},
+          {...session('c', 'closed'), 'agent': 'gemini', 'cwd': r'C:\projeler\app'},
+          {...session('d', 'idle'), 'agent': 'claude', 'cwd': r'C:\projeler\other'},
+        ],
+      },
+    });
+    await settle();
+    expect(state().agents.map((a) => a.id), ['claude', 'codex']);
+    expect(state().agent('codex')!.isAvailable, isFalse);
+    // Same folder despite case and slashes; closed sessions and other folders do not count.
+    expect(state().openSessionsIn(r'C:\projeler\app', except: 'a').map((s) => s.sessionId), ['b']);
+    expect(sameFolder(r'C:\projeler\app', r'C:\projeler\app2'), isFalse);
+  });
+
   test('history pages merge into the timeline', () async {
     final socket = await welcomed(sessions: [session('a', 'closed')]);
     final loading = store().loadHistory('a');
