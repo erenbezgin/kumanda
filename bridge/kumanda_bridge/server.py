@@ -1,0 +1,317 @@
+"""FastAPI app: the JSON-RPC-over-WebSocket protocol (SCHEMA.md) and the test page."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import FileResponse
+
+from . import __version__
+from . import schema as s
+from .config import Config, PathNotAllowed
+from .errors import AgentStartError, SessionBusy, SessionClosed, SessionNotFound
+from .hub import Connection, Hub
+from .permissions import BY_CLIENT, Decision
+from .security import verify_token
+from .sessions import CLOSED_BRIDGE_SHUTDOWN, CLOSED_BY_CLIENT, SessionManager
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).parent / "static"
+AUTH_TIMEOUT_SECONDS = 10.0
+FAILED_AUTH_DELAY_SECONDS = 0.5
+CLOSE_UNAUTHORIZED = 4401
+CLOSE_AUTH_TIMEOUT = 4408
+TEST_PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+@dataclass
+class Bridge:
+    config: Config
+    token: str
+    store: Store
+    hub: Hub
+    manager: SessionManager
+
+
+_INVALID_JSON = object()
+
+
+def _loads(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return _INVALID_JSON
+
+
+def _session_id(params: dict[str, Any]) -> str:
+    session_id = params.get("sessionId")
+    if not isinstance(session_id, str) or not session_id:
+        raise s.RpcError(s.INVALID_PARAMS, "sessionId is required")
+    return session_id
+
+
+class ClientConnection:
+    """Protocol handling for one WebSocket client."""
+
+    def __init__(self, bridge: Bridge, websocket: WebSocket):
+        self.bridge = bridge
+        self.websocket = websocket
+        self.conn = Connection(websocket, max_queue=max(2000, bridge.config.replay_limit + 1000))
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
+            s.M_INITIALIZE: self._initialize_again,
+            s.M_SESSION_NEW: self._session_new,
+            s.M_SESSION_PROMPT: self._session_prompt,
+            s.M_SESSION_CANCEL: self._session_cancel,
+            s.M_SESSION_CLOSE: self._session_close,
+            s.M_SESSION_LIST: self._session_list,
+        }
+
+    # ----------------------------------------------------------- transport
+
+    async def _receive_text(self) -> str | None:
+        message = await self.websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            return None
+        text = message.get("text")
+        return text if text is not None else ""  # binary frames are not part of the protocol
+
+    async def run(self) -> None:
+        await self.websocket.accept()
+        hello = await self._authenticate()
+        if hello is None:
+            return
+        request_id, params = hello
+        self._welcome(request_id, params)
+        sender = asyncio.create_task(self.conn.run_sender())
+        try:
+            while True:
+                raw = await self._receive_text()
+                if raw is None:
+                    break
+                self._dispatch(raw)
+        finally:
+            self.bridge.hub.remove(self.conn)
+            self.conn.stop()
+            with suppress(Exception):
+                await sender
+
+    async def _authenticate(self) -> tuple[Any, dict[str, Any]] | None:
+        try:
+            raw = await asyncio.wait_for(self._receive_text(), AUTH_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            with suppress(Exception):
+                await self.websocket.close(code=CLOSE_AUTH_TIMEOUT, reason="initialize timeout")
+            return None
+        if raw is None:
+            return None
+        message = _loads(raw)
+        request_id = message.get("id") if isinstance(message, dict) else None
+        params = message.get("params") if isinstance(message, dict) else None
+        if (
+            not isinstance(message, dict)
+            or message.get("method") != s.M_INITIALIZE
+            or not isinstance(params, dict)
+            or not verify_token(self.bridge.token, params.get("token"))
+        ):
+            client = getattr(self.websocket.client, "host", "?")
+            log.warning("rejected a WebSocket client without a valid token (%s)", client)
+            await asyncio.sleep(FAILED_AUTH_DELAY_SECONDS)
+            with suppress(Exception):
+                error = s.error_response(request_id, s.AUTH_REQUIRED, "send initialize with a valid token first")
+                await self.websocket.send_text(json.dumps(error))
+                await self.websocket.close(code=CLOSE_UNAUTHORIZED, reason="unauthorized")
+            return None
+        return request_id, params
+
+    def _welcome(self, request_id: Any, params: dict[str, Any]) -> None:
+        """Answer initialize, replay missed events and pending approvals, then go live.
+
+        No await in here: nothing can be emitted between reading the replay and
+        joining the hub, so the client sees every event exactly once, in order.
+        """
+        last_seq = params.get("lastSeq")
+        if isinstance(last_seq, bool) or not isinstance(last_seq, int) or last_seq < 0:
+            last_seq = None
+        store, manager = self.bridge.store, self.bridge.manager
+        replay = store.events_after(last_seq, self.bridge.config.replay_limit)
+        missed = store.count_events_after(last_seq)
+        pending = manager.broker.pending_requests()
+        client_info = params.get("clientInfo")
+        log.info("client %s connected (%s), replaying %d event(s)", self.conn.id, client_info, len(replay))
+        self.conn.send(
+            s.result_response(
+                request_id,
+                {
+                    "protocolVersion": s.PROTOCOL_VERSION,
+                    "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": __version__},
+                    "agents": ["claude"],
+                    "sessions": manager.list_sessions(),
+                    "latestSeq": store.latest_seq(),
+                    "replay": {"count": len(replay), "truncated": missed > len(replay)},
+                    "pendingPermissions": len(pending),
+                    "permissionTimeoutSeconds": self.bridge.config.permission_timeout_seconds,
+                },
+            )
+        )
+        for message in replay:
+            self.conn.send(message)
+        for request in pending:
+            self.conn.send(request)
+        self.bridge.hub.add(self.conn)
+
+    # ------------------------------------------------------------ dispatch
+
+    def _dispatch(self, raw: str) -> None:
+        message = _loads(raw)
+        if message is _INVALID_JSON:
+            self.conn.send(s.error_response(None, s.PARSE_ERROR, "invalid JSON"))
+            return
+        if not isinstance(message, dict) or message.get("jsonrpc") != s.JSONRPC_VERSION:
+            request_id = message.get("id") if isinstance(message, dict) else None
+            self.conn.send(s.error_response(request_id, s.INVALID_REQUEST, "expected a JSON-RPC 2.0 object"))
+            return
+        method = message.get("method")
+        if method is None:
+            self._handle_response(message)
+            return
+        request_id = message.get("id")  # absent: a notification, no reply
+        handler = self._handlers.get(method) if isinstance(method, str) else None
+        if handler is None:
+            if request_id is not None:
+                self.conn.send(s.error_response(request_id, s.METHOD_NOT_FOUND, f"unknown method: {method}"))
+            return
+        params = message.get("params", {})
+        if not isinstance(params, dict):
+            if request_id is not None:
+                self.conn.send(s.error_response(request_id, s.INVALID_PARAMS, "params must be an object"))
+            return
+        task = asyncio.create_task(self._invoke(handler, request_id, params))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _invoke(
+        self, handler: Callable[[dict[str, Any]], Awaitable[Any]], request_id: Any, params: dict[str, Any]
+    ) -> None:
+        try:
+            result = await handler(params)
+        except s.RpcError as e:
+            if request_id is not None:
+                self.conn.send(s.error_response(request_id, e.code, e.message, e.data))
+            return
+        except Exception:
+            log.exception("request handler failed")
+            if request_id is not None:
+                self.conn.send(s.error_response(request_id, s.INTERNAL_ERROR, "internal error"))
+            return
+        if request_id is not None:
+            self.conn.send(s.result_response(request_id, result))
+
+    def _handle_response(self, message: dict[str, Any]) -> None:
+        """A client answering our session/request_permission."""
+        permission_id = message.get("id")
+        if not isinstance(permission_id, str) or not permission_id.startswith("perm_"):
+            log.debug("ignoring a response with unknown id %r", permission_id)
+            return
+        broker = self.bridge.manager.broker
+        if "error" in message:
+            broker.resolve(permission_id, Decision(s.OPTION_DENY, BY_CLIENT, "the client returned an error"))
+            return
+        try:
+            if not broker.respond(permission_id, message.get("result")):
+                log.info("permission %s was already resolved; answer ignored", permission_id)
+        except ValueError as e:
+            log.warning("invalid answer for permission %s: %s", permission_id, e)
+
+    # ------------------------------------------------------------ handlers
+
+    async def _initialize_again(self, params: dict[str, Any]) -> Any:
+        raise s.RpcError(s.INVALID_REQUEST, "already initialized")
+
+    async def _session_new(self, params: dict[str, Any]) -> Any:
+        try:
+            return await self.bridge.manager.new_session(params.get("cwd"))
+        except PathNotAllowed as e:
+            raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
+        except AgentStartError as e:
+            raise s.RpcError(s.AGENT_START_FAILED, f"agent could not start: {e}") from e
+
+    async def _session_prompt(self, params: dict[str, Any]) -> Any:
+        session_id = _session_id(params)
+        try:
+            text = s.prompt_text(params.get("prompt"))
+        except ValueError as e:
+            raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
+        try:
+            future = self.bridge.manager.prompt(session_id, text)
+        except (SessionNotFound, SessionClosed) as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, f"no open session {session_id}") from e
+        except SessionBusy as e:
+            raise s.RpcError(s.SESSION_BUSY, "a prompt is already running in this session") from e
+        end = await future  # ACP: the prompt response arrives when the turn ends
+        return {"stopReason": end.get("stopReason"), "status": end.get("status")}
+
+    async def _session_cancel(self, params: dict[str, Any]) -> Any:
+        try:
+            return {"cancelled": await self.bridge.manager.cancel(_session_id(params))}
+        except SessionNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, "no open session with that id") from e
+
+    async def _session_close(self, params: dict[str, Any]) -> Any:
+        try:
+            await self.bridge.manager.close(_session_id(params), CLOSED_BY_CLIENT)
+        except SessionNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, "unknown session") from e
+        return {}
+
+    async def _session_list(self, params: dict[str, Any]) -> Any:
+        return {"sessions": self.bridge.manager.list_sessions()}
+
+
+def create_app(bridge: Bridge) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        bridge.manager.recover()
+        yield
+        await bridge.manager.close_all(CLOSED_BRIDGE_SHUTDOWN)
+
+    app = FastAPI(
+        title="kumanda bridge",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    @app.get("/", include_in_schema=False)
+    async def test_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "test.html", media_type="text/html", headers=TEST_PAGE_HEADERS)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, Any]:
+        return {"ok": True, "name": "kumanda-bridge", "version": __version__}
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await ClientConnection(bridge, websocket).run()
+
+    return app

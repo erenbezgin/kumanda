@@ -1,0 +1,310 @@
+"""WebSocket protocol tests with a fake agent (no Claude process involved)."""
+
+import asyncio
+import contextlib
+
+import pytest
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+import kumanda_bridge.server as server_mod
+from kumanda_bridge import schema as s
+from kumanda_bridge.config import Config
+from kumanda_bridge.errors import SessionBusy
+from kumanda_bridge.hub import Hub
+from kumanda_bridge.server import CLOSE_UNAUTHORIZED, Bridge, create_app
+from kumanda_bridge.sessions import SessionManager
+from kumanda_bridge.store import Store
+
+TOKEN = "test-token-0123456789-abcdefghijklmnopqrstuv"
+
+
+class FakeSession:
+    """Echo agent: a prompt containing 'write' asks for a Write approval first."""
+
+    def __init__(self, manager, session_id, cwd):
+        self.manager, self.session_id, self.cwd = manager, session_id, cwd
+        self.task = None
+        self.busy = self.closing = self.closed = False
+
+    async def start(self):
+        self.task = asyncio.get_running_loop().create_future()
+
+    def submit_prompt(self, text):
+        if self.busy:
+            raise SessionBusy(self.session_id)
+        self.busy = True
+        future = asyncio.get_running_loop().create_future()
+
+        async def turn():
+            status = s.STATUS_COMPLETED
+            if "write" in text:
+                decision = await self.manager.broker.request(
+                    self.session_id,
+                    {"toolCallId": "toolu_w", "toolName": "Write", "title": "Write hello.txt", "kind": "edit"},
+                )
+                if decision.option_id == s.OPTION_DENY_AND_STOP:
+                    status = s.STATUS_CANCELLED_BY_USER
+                text_out = f"decision={decision.option_id}"
+            else:
+                text_out = f"echo: {text}"
+            self.manager.emit(self.session_id, {"sessionUpdate": "agent_message_chunk", "content": s.text_content(text_out)})
+            end = {
+                "sessionUpdate": "turn_end",
+                "status": status,
+                "stopReason": "end_turn" if status == s.STATUS_COMPLETED else "cancelled",
+                "isError": False,
+            }
+            self.manager.emit(self.session_id, end)
+            self.busy = False
+            future.set_result(end)
+
+        self._turn = asyncio.create_task(turn())
+        return future
+
+    async def cancel(self):
+        return False
+
+    async def close(self):
+        self.closed = True
+        if self.task and not self.task.done():
+            self.task.cancel()
+
+
+@pytest.fixture(autouse=True)
+def no_auth_delay(monkeypatch):
+    monkeypatch.setattr(server_mod, "FAILED_AUTH_DELAY_SECONDS", 0)
+
+
+@pytest.fixture
+def env(tmp_path):
+    projects = tmp_path / "projects"
+    (projects / "app").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+
+    @contextlib.contextmanager
+    def make(roots=(str(projects),)):
+        config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5)
+        store = Store(tmp_path / "kumanda.db")
+        hub = Hub()
+        manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession)
+        app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager))
+        try:
+            with TestClient(app) as client:
+                yield client
+        finally:
+            store.close()
+
+    return make, projects, tmp_path
+
+
+class Peer:
+    def __init__(self, ws):
+        self.ws = ws
+        self.updates = []
+
+    def rpc(self, request_id, method, **params):
+        self.ws.send_json({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+
+    def recv_until(self, predicate, limit=200):
+        for _ in range(limit):
+            message = self.ws.receive_json()
+            if message.get("method") == "session/update":
+                self.updates.append(message)
+            if predicate(message):
+                return message
+        raise AssertionError("expected message never arrived")
+
+    def response(self, request_id):
+        return self.recv_until(lambda m: m.get("id") == request_id and "method" not in m)
+
+    def initialize(self, **params):
+        self.rpc("init", "initialize", token=TOKEN, **params)
+        return self.response("init")["result"]
+
+    def kinds(self):
+        return [m["params"]["update"]["sessionUpdate"] for m in self.updates]
+
+
+def is_update(kind):
+    return lambda m: m.get("method") == "session/update" and m["params"]["update"]["sessionUpdate"] == kind
+
+
+def is_permission_request(m):
+    return m.get("method") == "session/request_permission"
+
+
+# ----------------------------------------------------------------- HTTP side
+
+
+def test_test_page_and_health(env):
+    make, _, _ = env
+    with make() as client:
+        page = client.get("/")
+        assert page.status_code == 200 and "kumanda" in page.text
+        assert "default-src 'none'" in page.headers["content-security-policy"]
+        assert TOKEN not in page.text
+        assert client.get("/healthz").json()["ok"] is True
+        assert client.get("/docs").status_code == 404
+
+
+# --------------------------------------------------------------- token check
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": "wrong"}},
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": TOKEN[:-1]}},
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": "C:/", "token": TOKEN}},
+        "not json",
+    ],
+)
+def test_websocket_rejects_clients_without_a_valid_token(env, first):
+    make, _, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        if isinstance(first, str):
+            ws.send_text(first)
+        else:
+            ws.send_json(first)
+        assert ws.receive_json()["error"]["code"] == s.AUTH_REQUIRED
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == CLOSE_UNAUTHORIZED
+
+
+def test_valid_token_is_accepted(env):
+    make, _, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        result = Peer(ws).initialize()
+        assert result["protocolVersion"] == 1
+        assert result["sessions"] == [] and result["latestSeq"] == 0
+
+
+def test_garbage_after_initialize_gets_json_rpc_errors(env):
+    make, _, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        ws.send_text("{oops")
+        assert peer.recv_until(lambda m: "error" in m)["error"]["code"] == s.PARSE_ERROR
+        peer.rpc(7, "no/such/method")
+        assert peer.response(7)["error"]["code"] == s.METHOD_NOT_FOUND
+        peer.rpc(8, "initialize", token=TOKEN)
+        assert peer.response(8)["error"]["code"] == s.INVALID_REQUEST
+
+
+# ------------------------------------------------------------- allowed_roots
+
+
+def test_session_outside_allowed_roots_is_refused(env):
+    make, projects, tmp = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        for i, cwd in enumerate([str(tmp / "outside"), str(projects / ".." / "outside"), "relative/dir", str(tmp)]):
+            peer.rpc(i, "session/new", cwd=cwd)
+            assert peer.response(i)["error"]["code"] == s.PATH_NOT_ALLOWED
+
+
+def test_empty_allowed_roots_refuses_every_session(env):
+    make, projects, _ = env
+    with make(roots=()) as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects))
+        error = peer.response(1)["error"]
+        assert error["code"] == s.PATH_NOT_ALLOWED and "allowed_roots" in error["message"]
+
+
+# ------------------------------------------------- prompts, approvals, replay
+
+
+def open_session(peer, cwd):
+    peer.rpc("new", "session/new", cwd=str(cwd))
+    return peer.response("new")["result"]["sessionId"]
+
+
+def prompt(peer, request_id, session_id, text):
+    peer.rpc(request_id, "session/prompt", sessionId=session_id, prompt=[{"type": "text", "text": text}])
+
+
+def test_deny_flow_and_incremental_replay(env):
+    make, projects, _ = env
+    with make() as client:
+        with client.websocket_connect("/ws") as ws:
+            peer = Peer(ws)
+            peer.initialize()
+            sid = open_session(peer, projects / "app")
+            prompt(peer, 1, sid, "hello")
+            assert peer.response(1)["result"] == {"stopReason": "end_turn", "status": "completed"}
+            checkpoint = peer.updates[-1]["params"]["seq"]
+
+            prompt(peer, 2, sid, "please write")
+            request = peer.recv_until(is_permission_request)
+            assert request["params"]["toolCall"]["toolName"] == "Write"
+            ws.send_json({"jsonrpc": "2.0", "id": request["id"],
+                          "result": {"outcome": {"outcome": "selected", "optionId": "deny"}, "message": "hayır"}})
+            assert peer.response(2)["result"]["status"] == "completed"
+            resolved = next(m for m in peer.updates if m["params"]["update"]["sessionUpdate"] == "permission_resolved")
+            assert resolved["params"]["update"]["optionId"] == "deny"
+            assert resolved["params"]["update"]["note"] == "hayır"
+            seen_after = [m["params"]["seq"] for m in peer.updates if m["params"]["seq"] > checkpoint]
+
+        # Reconnect from the checkpoint: exactly the newer events, oldest first.
+        with client.websocket_connect("/ws") as ws:
+            peer2 = Peer(ws)
+            result = peer2.initialize(lastSeq=checkpoint)
+            assert result["replay"] == {"count": len(seen_after), "truncated": False}
+            replayed = [ws.receive_json()["params"]["seq"] for _ in range(len(seen_after))]
+            assert replayed == seen_after
+
+
+def test_pending_approval_survives_reconnect_and_busy_session_is_refused(env):
+    make, projects, _ = env
+    with make() as client:
+        with client.websocket_connect("/ws") as ws:
+            peer = Peer(ws)
+            peer.initialize()
+            sid = open_session(peer, projects)
+            prompt(peer, 1, sid, "write something")
+            request = peer.recv_until(is_permission_request)
+            prompt(peer, 2, sid, "second prompt")
+            assert peer.response(2)["error"]["code"] == s.SESSION_BUSY
+        # The phone dropped off without answering.
+        with client.websocket_connect("/ws") as ws:
+            peer2 = Peer(ws)
+            assert peer2.initialize()["pendingPermissions"] == 1
+            again = peer2.recv_until(is_permission_request)
+            assert again["id"] == request["id"] and again["params"] == request["params"]
+            ws.send_json({"jsonrpc": "2.0", "id": again["id"],
+                          "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}})
+            end = peer2.recv_until(is_update("turn_end"))
+            assert end["params"]["update"]["status"] == "completed"
+            assert peer2.recv_until(is_update("session_state"))["params"]["update"]["state"] == "idle"
+
+
+def test_deny_and_stop_and_close(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        sid = open_session(peer, projects)
+        prompt(peer, 1, sid, "write")
+        request = peer.recv_until(is_permission_request)
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"],
+                      "result": {"outcome": {"outcome": "selected", "optionId": "deny_and_stop"}}})
+        assert peer.response(1)["result"] == {"stopReason": "cancelled", "status": "cancelled_by_user"}
+
+        peer.rpc(2, "session/close", sessionId=sid)
+        assert peer.response(2)["result"] == {}
+        # The closed state is emitted before the close response.
+        states = [m["params"]["update"] for m in peer.updates if m["params"]["update"]["sessionUpdate"] == "session_state"]
+        assert states[-1] == {"sessionUpdate": "session_state", "state": "closed", "reason": "client"}
+        peer.rpc(3, "session/list")
+        [info] = peer.response(3)["result"]["sessions"]
+        assert (info["state"], info["closeReason"]) == ("closed", "client")
+        prompt(peer, 4, sid, "after close")
+        assert peer.response(4)["error"]["code"] == s.SESSION_NOT_FOUND
