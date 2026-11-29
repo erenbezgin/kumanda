@@ -87,3 +87,15 @@ Emülatörde (Pixel 8, `adb reverse`) gerçek Claude ile denendi: elle eşleşti
 seçip oturum başlatma, Write onayının gelmesi, onay beklerken uygulamayı ve emülatörü
 yeniden başlatınca onayın geri gelmesi, notla reddetme, onaylama (dosya yazıldı),
 oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmedi.
+
+## Yol haritası
+
+| Aşama | Kapsam |
+|---|---|
+| **AŞAMA 3 — Çoklu agent** | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
+| **AŞAMA 4 — Onay modları** | Her şeyi sor / dosya düzenlemelerini otomatik onayla / hepsini otomatik onayla. Güvenlik kuralları (hangi araç, hangi yol, hangi komut otomatik geçebilir) ayrıca tasarlanacak. |
+| **AŞAMA 5 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
+| **AŞAMA 6 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
+
+Sonraya not: aynı klasörde çalışan agent'lar için **ayrı git worktree** desteği (her
+oturum kendi worktree'sinde, sonra birleştirme). AŞAMA 3'te yalnızca uyarı gösterilir.
