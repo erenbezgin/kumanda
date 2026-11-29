@@ -1,0 +1,246 @@
+/// The app's copy of the bridge state, fed by [BridgeClient] events.
+///
+/// Holds the session list, each opened session's timeline and the approvals
+/// waiting for an answer, and keeps the client connected to the saved pairing.
+library;
+
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../protocol/bridge_client.dart';
+import '../protocol/models.dart';
+import '../protocol/pairing.dart';
+import 'providers.dart';
+import 'timeline.dart';
+
+/// Sessions, timelines and pending approvals. Reading it starts the connection.
+final bridgeStoreProvider = NotifierProvider<BridgeStore, BridgeState>(BridgeStore.new);
+
+/// An approval request still waiting for its `permission_resolved`.
+class PendingApproval {
+  const PendingApproval(this.request, {this.sent});
+
+  final PermissionRequest request;
+
+  /// Our answer, sent but not confirmed by the bridge yet.
+  final PermissionDecision? sent;
+}
+
+class BridgeState {
+  const BridgeState({
+    this.sessions = const {},
+    this.timelines = const {},
+    this.approvals = const {},
+    this.agents = const ['claude'],
+    this.permissionTimeout = const Duration(minutes: 10),
+    this.bridgeVersion = '',
+  });
+
+  final Map<String, SessionInfo> sessions;
+  final Map<String, SessionTimeline> timelines;
+
+  /// By permission id, oldest first.
+  final Map<String, PendingApproval> approvals;
+  final List<String> agents;
+  final Duration permissionTimeout;
+  final String bridgeVersion;
+
+  /// Newest first.
+  List<SessionInfo> get sessionList {
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    return sessions.values.toList()
+      ..sort((a, b) => (b.createdAt ?? epoch).compareTo(a.createdAt ?? epoch));
+  }
+
+  SessionTimeline timeline(String sessionId) => timelines[sessionId] ?? SessionTimeline.empty;
+
+  List<PendingApproval> approvalsFor(String sessionId) =>
+      [for (final approval in approvals.values) if (approval.request.sessionId == sessionId) approval];
+
+  BridgeState copyWith({
+    Map<String, SessionInfo>? sessions,
+    Map<String, SessionTimeline>? timelines,
+    Map<String, PendingApproval>? approvals,
+    List<String>? agents,
+    Duration? permissionTimeout,
+    String? bridgeVersion,
+  }) => BridgeState(
+    sessions: sessions ?? this.sessions,
+    timelines: timelines ?? this.timelines,
+    approvals: approvals ?? this.approvals,
+    agents: agents ?? this.agents,
+    permissionTimeout: permissionTimeout ?? this.permissionTimeout,
+    bridgeVersion: bridgeVersion ?? this.bridgeVersion,
+  );
+}
+
+class BridgeStore extends Notifier<BridgeState> {
+  late BridgeClient _client;
+  final Set<String> _historyLoads = {};
+
+  @override
+  BridgeState build() {
+    _client = ref.watch(bridgeClientProvider);
+    final subscription = _client.events.listen(_onEvent);
+    ref.onDispose(subscription.cancel);
+    // Follow the saved pairing: connect when there is one, disconnect when it is removed.
+    ref.listen<AsyncValue<Pairing?>>(pairingProvider, (previous, next) {
+      if (!next.hasValue) return;
+      final pairing = next.value;
+      // Another bridge, or none: forget what the old one said. (Not on the
+      // immediate first call, which runs inside build.)
+      if (previous != null && pairing != previous.value) state = const BridgeState();
+      if (pairing == null) {
+        unawaited(_client.disconnect());
+      } else {
+        _client.connect(pairing);
+      }
+    }, fireImmediately: true);
+    return const BridgeState();
+  }
+
+  // -------------------------------------------------------------- events
+
+  void _onEvent(BridgeEvent event) {
+    switch (event) {
+      case BridgeConnected(:final result):
+        _onConnected(result);
+      case SessionUpdateReceived(:final notification):
+        _onUpdate(notification);
+      case PermissionRequestReceived(:final request, :final resent):
+        final known = state.approvals[request.permissionId];
+        // A re-sent request is still pending, so an answer we sent before the drop was lost.
+        if (known == null || resent) {
+          state = state.copyWith(approvals: {...state.approvals, request.permissionId: PendingApproval(request)});
+        }
+      case PendingPermissionsSynced(:final pendingIds):
+        state = state.copyWith(
+          approvals: {
+            for (final entry in state.approvals.entries)
+              if (pendingIds.contains(entry.key)) entry.key: entry.value,
+          },
+        );
+      case BridgeHistoryReset():
+        state = state.copyWith(timelines: {}, approvals: {});
+    }
+  }
+
+  void _onConnected(InitializeResult result) {
+    state = state.copyWith(
+      sessions: {for (final session in result.sessions) session.sessionId: session},
+      agents: result.agents.isEmpty ? null : result.agents,
+      permissionTimeout: result.permissionTimeout,
+      bridgeVersion: result.bridgeVersion,
+      timelines: result.replayTruncated
+          // Missed more events than the replay holds: reload what is on screen.
+          ? {for (final entry in state.timelines.entries) entry.key: entry.value.withHistoryLoaded(false)}
+          : null,
+    );
+    if (result.replayTruncated) {
+      for (final sessionId in state.timelines.keys) {
+        unawaited(loadHistory(sessionId).catchError((Object _) {}));
+      }
+    }
+  }
+
+  void _onUpdate(SessionNotification event) {
+    final update = event.update;
+    var sessions = state.sessions;
+    var approvals = state.approvals;
+    if (update is SessionStateChanged) {
+      final known = sessions[event.sessionId];
+      final closed = update.state == SessionState.closed;
+      final info = known == null
+          ? SessionInfo(
+              sessionId: event.sessionId,
+              agent: update.agent ?? 'claude',
+              cwd: update.cwd ?? '',
+              state: update.state,
+              createdAt: event.ts,
+              closedAt: closed ? event.ts : null,
+              closeReason: update.reason,
+            )
+          : known.copyWith(
+              state: update.state,
+              agent: update.agent,
+              cwd: update.cwd,
+              closedAt: closed ? event.ts : null,
+              closeReason: closed ? update.reason : null,
+            );
+      sessions = {...sessions, event.sessionId: info};
+    } else if (update is PermissionResolved && approvals.containsKey(update.permissionId)) {
+      approvals = {...approvals}..remove(update.permissionId);
+    }
+    state = state.copyWith(
+      sessions: sessions,
+      approvals: approvals,
+      timelines: {...state.timelines, event.sessionId: state.timeline(event.sessionId).add(event)},
+    );
+  }
+
+  // ------------------------------------------------------------- actions
+
+  /// Loads a session's stored events (the newest page, or the page before the oldest loaded event).
+  Future<void> loadHistory(String sessionId, {bool older = false}) async {
+    if (!_historyLoads.add(sessionId)) return;
+    try {
+      final page = await _client.sessionHistory(
+        sessionId,
+        beforeSeq: older ? state.timeline(sessionId).firstSeq : null,
+      );
+      final current = state.timeline(sessionId);
+      state = state.copyWith(
+        timelines: {
+          ...state.timelines,
+          sessionId: current.merge(page.events, historyLoaded: true, hasOlder: page.hasMore),
+        },
+      );
+    } finally {
+      _historyLoads.remove(sessionId);
+    }
+  }
+
+  bool isLoadingHistory(String sessionId) => _historyLoads.contains(sessionId);
+
+  Future<void> refreshSessions() async {
+    final sessions = await _client.listSessions();
+    state = state.copyWith(sessions: {for (final session in sessions) session.sessionId: session});
+  }
+
+  Future<FolderListing> listFolders([String? path]) => _client.listFolders(path);
+
+  Future<String> newSession({required String cwd, required String agent}) async {
+    final created = await _client.newSession(cwd: cwd, agent: agent);
+    if (!state.sessions.containsKey(created.sessionId)) {
+      final info = SessionInfo(
+        sessionId: created.sessionId,
+        agent: agent,
+        cwd: created.cwd,
+        state: SessionState.idle,
+        createdAt: DateTime.now().toUtc(),
+      );
+      state = state.copyWith(sessions: {...state.sessions, created.sessionId: info});
+    }
+    return created.sessionId;
+  }
+
+  /// Sends a prompt. Completes when the turn ends; progress arrives as events.
+  Future<PromptResult> prompt(String sessionId, String text) => _client.prompt(sessionId, text);
+
+  Future<bool> cancel(String sessionId) => _client.cancel(sessionId);
+
+  Future<void> closeSession(String sessionId) => _client.closeSession(sessionId);
+
+  /// Answers an approval. False when there is no connection to send it on.
+  bool answer(PendingApproval approval, PermissionDecision decision, {String? note}) {
+    final request = approval.request;
+    if (!_client.answerPermission(request, decision, note: note)) return false;
+    if (state.approvals.containsKey(request.permissionId)) {
+      state = state.copyWith(
+        approvals: {...state.approvals, request.permissionId: PendingApproval(request, sent: decision)},
+      );
+    }
+    return true;
+  }
+}
