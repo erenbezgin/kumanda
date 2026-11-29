@@ -141,6 +141,32 @@ Telefona açmanın yolları, güvenliden riskliye:
 | `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
 | `test_proctree.py` | Job Object ile alt süreç ağacının (öksüz kalanlar dahil) sonlandırılması |
 
+### Uçtan uca test (gerçek Claude ile)
+
+`scripts/e2e_test_page.py` önceden hiçbir şey çalıştırmanızı istemez. Geçici bir klasöre
+kendi config'ini, veri klasörünü, izinli bir proje klasörünü ve onun dışında bir klasörü
+kurar, boş bir portta ayrı bir köprü başlatır ve test sayfasını headless Edge (yoksa
+Chrome) ile bir kullanıcı gibi kullanır:
+
+1. Eşleştirme adresi: token `#fragment`'tan alınır ve adres çubuğundan silinir.
+2. İzinli kök dışındaki klasör reddedilir (`-32001`).
+3. Write onayı notla reddedilir: Claude devam eder, dosya yazılmaz, not kayda geçer.
+4. Onay beklerken sayfa yenilenir: aynı onay geri gelir, onaylanır, dosya yazılır.
+5. `deny_and_stop`: turn hata değil `cancelled_by_user` olarak biter.
+6. Oturum kapatılır: Claude süreci ve başlattığı alt süreçler sonlanır.
+
+```powershell
+.venv\Scripts\python scripts\e2e_test_page.py
+.venv\Scripts\python scripts\e2e_test_page.py --keep   # log ve ekran görüntülerini sakla
+.venv\Scripts\python scripts\e2e_test_page.py --show   # tarayıcıyı görünür aç
+```
+
+- Sizin Claude Code girişinizi ve ayarlarınızı kullanır, üç kısa turn kadar kullanım
+  harcar. Ayarlarınız Write'ı sormadan onaylıyorsa onay kartı çıkmaz ve test başarısız
+  olur.
+- Çıkış kodu `0` her adımın geçtiği anlamına gelir. Başarısız olursa geçici klasör
+  silinmez. Yolu çıktıda yazar, içinde `bridge.log` ve ekran görüntüleri vardır.
+
 ## Sorun giderme
 
 | Belirti | Çözüm |
@@ -170,6 +196,8 @@ kumanda_bridge/
     claude.py          Claude oturumu (claude-agent-sdk)
     claude_convert.py  SDK mesajı → ortak şema dönüşümü
   static/test.html   test sayfası
+scripts/
+  e2e_test_page.py   uçtan uca test (gerçek Claude, headless tarayıcı)
 ```
 
 Yeni bir agent eklemek için `adapters/` altına bir oturum sınıfı yazın
