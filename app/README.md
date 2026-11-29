@@ -1,17 +1,137 @@
-# kumanda
+# kumanda uygulaması (Android)
 
-Control AI coding agents on your Windows PC from your Android phone.
+Bilgisayarınızdaki [köprüye](../bridge/README.md) bağlanıp AI kodlama agent'larını
+(şimdilik **Claude Code**) telefondan yöneten Flutter uygulaması:
 
-## Getting Started
+- **Eşleştirme:** köprünün terminalde bastığı QR kodu okutun ya da adres ve token'ı
+  elle girin. Token telefonda `flutter_secure_storage` ile (Android Keystore) saklanır.
+- **Oturumlar:** aktif ve bitmiş oturumlar, bekleyen onaylar en üstte. Yeni oturumda
+  agent'ı seçip köprünün `allowed_roots` klasörleri içinden bir klasör seçersiniz.
+- **Oturum:** canlı mesaj akışı, araç çağrıları kart olarak (girdi, çıktı, onay
+  sonucu), prompt kutusu, çalışan işi durdurma, oturumu kapatma.
+- **Onay kartı:** araç adı ve ne yapacağı, kalan süre sayacı, **Onayla** /
+  **Reddet** (isteğe bağlı not Claude'a iletilir) / **Reddet ve durdur**.
+- **Bağlantı:** koparsa kendiliğinden yeniden bağlanır, kaldığı `seq`'ten devam eder,
+  bekleyen onayları köprüden yeniden alır. Uygulama öne gelince hemen yeniden dener.
 
-This project is a starting point for a Flutter application.
+Protokol: [bridge/SCHEMA.md](../bridge/SCHEMA.md). Arayüz metinleri tek dosyada:
+[lib/l10n/strings.dart](lib/l10n/strings.dart).
 
-A few resources to get you started if this is your first Flutter project:
+## Gereksinimler
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+- Flutter 3.44+ (`flutter doctor` Android toolchain için ✓ göstermeli)
+- Android 7.0 (API 24) veya üstü bir telefon
+- Bilgisayarda çalışan köprü (`bridge/README.md`)
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+`adb`, Android SDK'nın içindedir ve genelde PATH'te değildir:
+`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`. Aşağıdaki komutlarda `adb`
+yerine bu yolu yazabilir ya da klasörü PATH'e ekleyebilirsiniz.
+
+## Telefonda USB hata ayıklamayı açma
+
+Menü adları markaya göre biraz değişir; yollar Samsung/Xiaomi/Pixel için benzerdir.
+
+1. **Geliştirici seçeneklerini açın:** Ayarlar → Telefon hakkında → (Samsung:
+   Yazılım bilgileri) → **Yapım numarası**na 7 kez dokunun. Xiaomi'de bu satır
+   **MIUI/HyperOS sürümü**dür. Kilit kodunuz sorulabilir. "Artık geliştiricisiniz"
+   mesajı çıkar.
+2. **USB hata ayıklamayı açın:** Ayarlar → Sistem → **Geliştirici seçenekleri**
+   (Samsung'da Ayarlar'ın en altında) → **USB hata ayıklama**yı açın. Xiaomi'de ayrıca
+   **USB üzerinden yükle**yi de açın.
+3. Telefonu USB kablosuyla bilgisayara bağlayın. Telefonda **"USB hata ayıklamaya
+   izin verilsin mi?"** sorusu çıkar: **"Bu bilgisayara her zaman izin ver"**i
+   işaretleyip **İzin ver**e dokunun.
+4. Bilgisayarda kontrol edin:
+
+   ```powershell
+   adb devices
+   ```
+
+   Telefonunuz `device` olarak görünmeli. `unauthorized` görünüyorsa telefondaki
+   izin sorusunu onaylayın; hiç görünmüyorsa kabloyu (veri kablosu olmalı) ve USB
+   modunu (Dosya aktarımı) kontrol edin.
+
+## Geliştirme bağlantısı: `adb reverse`
+
+Köprü yalnızca `127.0.0.1`'i dinler. `adb reverse` telefondaki `127.0.0.1:8765`'i USB
+üzerinden bilgisayardaki `127.0.0.1:8765`'e bağlar; köprüyü ağa açmanız gerekmez:
+
+```powershell
+adb reverse tcp:8765 tcp:8765
+adb reverse --list        # kontrol
+```
+
+Kabloyu çıkarıp takınca, telefon yeniden başlayınca ya da `adb` sunucusu yeniden
+başlayınca bu komutu tekrar çalıştırın. Uygulama bağlanamazsa ilk bakılacak yer
+burasıdır.
+
+## Derleme ve kurulum
+
+```powershell
+cd app
+flutter pub get
+flutter run                     # bağlı telefona derleyip kurar ve başlatır
+```
+
+Yalnızca APK için:
+
+```powershell
+flutter build apk --debug
+adb install -r build\app\outputs\flutter-apk\app-debug.apk
+```
+
+## İlk kullanım
+
+1. Bilgisayarda köprüyü başlatın: `cd bridge`, `.venv\Scripts\python -m kumanda_bridge`.
+   QR kodu tekrar görmek için `--qr`.
+2. `adb reverse tcp:8765 tcp:8765`
+3. Uygulamada **QR kodu okut** ile terminaldeki kodu okutun. Ya da elle: adres
+   `127.0.0.1:8765`, token `bridge\.data\token` dosyasının içeriği.
+4. **Yeni oturum** → klasörü seçin → **Bu klasörde başlat** → isteğinizi yazın.
+5. Claude bir araç için izin isteyince prompt kutusunun üstünde onay kartı çıkar.
+   Süre dolarsa köprü isteği otomatik reddeder.
+
+## Testler
+
+```powershell
+flutter analyze
+flutter test
+```
+
+| Test | Kapsam |
+|---|---|
+| `test/protocol/jsonrpc_test.dart` | JSON-RPC çerçevesi |
+| `test/protocol/models_test.dart` | SCHEMA.md örneklerinin birebir ayrıştırılması, onay cevabının biçimi |
+| `test/protocol/pairing_test.dart` | QR adresi ve elle girilen adres/token |
+| `test/protocol/bridge_client_test.dart` | El sıkışma, yeniden bağlanma, `lastSeq`'ten devam, tekrar ayıklama, bekleyen onayların yeniden senkronu, yanlış token, istek/hata eşleme |
+| `test/state/timeline_test.dart` | Olaylardan mesaj/araç/turn öğeleri |
+| `test/state/bridge_store_test.dart` | Riverpod store: oturumlar, onaylar, geçmiş |
+| `test/widgets/approval_card_test.dart` | Onay kartı: butonlar, not, sayaç, süre dolması |
+
+## Kod yapısı
+
+```
+lib/
+  main.dart, app.dart     giriş, tema, eşleştirme ↔ oturumlar
+  l10n/strings.dart       tüm arayüz metinleri (Türkçe)
+  protocol/               UI'dan bağımsız protokol katmanı (saf Dart)
+    jsonrpc.dart            JSON-RPC 2.0 çerçevesi, hata kodları
+    models.dart             SCHEMA.md nesneleri
+    pairing.dart            QR/adres ayrıştırma
+    transport.dart          WebSocket (dart:io), ping ile canlılık
+    bridge_client.dart      bağlantı, yeniden bağlanma, replay, istekler
+  state/                  Riverpod
+    providers.dart          istemci, eşleştirme, bağlantı durumu
+    bridge_store.dart       oturumlar, zaman çizelgeleri, bekleyen onaylar
+    timeline.dart           olay → ekran öğesi dönüşümü
+    pairing_storage.dart    flutter_secure_storage
+  ui/                     ekranlar ve widget'lar
+```
+
+## Bilinen sınırlar (v0)
+
+- Uygulama arka plandayken bildirim yok; onaylar uygulama açılınca görünür.
+- Claude'un yanıtları düz metin olarak gösterilir (Markdown işlenmez).
+- Aynı anda tek köprü ile eşleşilir.
+- Bağlantı `ws://` (şifresiz). USB/`adb reverse` ya da Tailscale dışında kullanmadan
+  önce köprünün README'sindeki güvenlik notlarını okuyun.
