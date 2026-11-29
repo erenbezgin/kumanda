@@ -1,0 +1,146 @@
+# AŞAMA 0 — Keşif Bulguları
+
+Tarih: 2026-11-29 · Makine: Windows 11 Pro (10.0.26300), Python 3.10.0, Node 22.11.0
+
+Bu belge, köprünün (`/bridge`) hangi agent'la nasıl konuşacağına karar vermek için
+yapılan keşfin sonuçlarıdır. "Test edildi" diye işaretlenen her şey bu makinede
+çalıştırıldı; "Kaynak" diye işaretlenenler yalnızca dokümantasyon/issue'lara dayanır.
+
+## 1. Kurulu agent'lar
+
+| Agent | Durum | Sürüm | Konum / not |
+|---|---|---|---|
+| Claude Code | ✅ Kurulu, giriş yapılmış | 2.1.330 | npm global (`claude.ps1` / `claude.cmd`) |
+| Codex CLI | ⚠️ PATH'te yok, ama gömülü | codex-cli 0.167.0-alpha.4.1 | Codex masaüstü uygulamasının içinde: `~\.codex\plugins\.plugin-appserver\codex.exe`. Giriş yapılmış. |
+| Gemini CLI | ⚠️ Kurulu, **giriş yapılmamış** | 0.70.0 | npm global. Auth yok → istek atılamıyor. |
+| Antigravity CLI (`agy`) | ❌ Kurulu değil | — | Sadece Antigravity IDE (VS Code fork'u, 1.107.0) var; IDE'nin CLI'ı agent çalıştırmıyor. |
+
+**Yapılması gerekenler (kullanıcı):**
+- Gemini: `gemini` komutunu bir kez etkileşimli çalıştırıp Google ile giriş yap
+  (veya `GEMINI_API_KEY` ayarla).
+- Codex: Köprü gömülü `codex.exe`'yi tam yoluyla kullanabilir; ama masaüstü uygulaması
+  güncellendiğinde yol/sürüm değişebilir. Kalıcı çözüm: `npm i -g @openai/codex`.
+- agy: Kullanılacaksa ayrıca kurulmalı (Antigravity CLI).
+
+## 2. Agent bazında bulgular
+
+### 2.1 Claude Code
+
+- **Headless:** ✅ Test edildi. `claude -p "<prompt>" --output-format stream-json --verbose`
+  satır başına bir JSON olayı üretiyor: `system/init` (session_id, araç listesi) →
+  `assistant` (mesaj içeriği) → `rate_limit_event` → `result` (maliyet, süre, usage).
+  `--input-format stream-json` ile çift yönlü (çok turlu) akış da destekleniyor.
+- **Python SDK (`claude-agent-sdk`):** ✅ Test edildi, sürüm 0.2.189, Python 3.10, Windows x64.
+  Test script'i: [spikes/claude_sdk_smoke.py](spikes/claude_sdk_smoke.py).
+  - `cli_path` **verilmeden**: `CLINotFoundError`. SDK, npm'in `claude.cmd` shim'ini reddediyor
+    ve gömülü CLI de yok (aşağıdaki kurulum notuna bakın).
+  - `cli_path` = npm paketinin içindeki native exe
+    (`%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`):
+    "merhaba" prompt'u → `SystemMessage(init)` → `AssistantMessage("merhaba")` →
+    `RateLimitEvent` → `ResultMessage(success)`. Çalışıyor.
+  - `ClaudeSDKClient` + `can_use_tool`: Write aracı için onay isteği **yakalandı**,
+    `PermissionResultDeny(interrupt=True)` ile reddedildi, dosya oluşmadı. Dikkat:
+    `interrupt=True` ile red, `ResultMessage(subtype="error_during_execution", is_error=True)`
+    üretiyor — köprü bunu "kullanıcı iptal etti" olarak yorumlamalı, çökme olarak değil.
+  - **Kurulum notu:** PyPI'deki platform wheel'leri CLI'ı gömülü taşıdığı için ~170 MB.
+    Bu makinede PyPI CDN'inden indirme ~127 KB/s idi ve pip bu wheel'de iki kez takıldı
+    (bağlantı açık, veri akmıyor). Çözüm: 0,4 MB'lık sdist'ten kurmak
+    (`pip install claude-agent-sdk --no-binary claude-agent-sdk`) ve `cli_path` ile
+    kullanıcının zaten kurulu, giriş yapılmış CLI'ını kullanmak. Bu yol ayrıca köprünün
+    kullanıcının CLI sürümüyle (2.1.330) çalışmasını sağlıyor; gömülü CLI farklı sürüm olabilir.
+- **ACP:** Yerleşik değil. Resmî adaptör `agentclientprotocol/claude-agent-acp`
+  (TypeScript, Claude Agent SDK üzerine kurulu) — Kaynak.
+- **Onay yakalama:** ✅ SDK'da `can_use_tool` callback'i her araç izni için çağrılıyor;
+  izin ver / reddet / girdiyi değiştir cevabı dönülebiliyor. CLI tarafında
+  `--permission-prompt-tool` (MCP aracı) ve `--permission-prompts host` seçenekleri var.
+- **Windows sorunları:**
+  - Python SDK, Windows'ta `.cmd` / `.bat` CLI yollarını çalıştırmayı **reddediyor**
+    (SDK ≥ 0.2.124). npm'in kurduğu `claude.cmd` bu yüzden kullanılamaz; SDK önce
+    x64 wheel'in gömülü `claude.exe`'sini, sonra bulduğu native `claude.exe`'yi dener —
+    Kaynak: Agent SDK troubleshooting. **Test edildi**: sdist kurulumunda gömülü exe yok
+    ve npm'in native exe'si PATH'te olmadığı için otomatik bulunamıyor → `cli_path` şart.
+  - Köprü, `cli_path`'i otomatik bulmalı (önce `%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`,
+    sonra `~\.local\bin\claude.exe` gibi native kurulum yolları) ve ayardan değiştirilebilir olmalı.
+
+### 2.2 Codex CLI
+
+- **Headless:** ✅ Test edildi. `codex exec --json --skip-git-repo-check --ephemeral -s read-only "<prompt>"`
+  JSONL üretiyor: `thread.started` → `turn.started` → `item.completed` (agent_message) →
+  `turn.completed` (usage). Not: stdin açıksa "Reading additional input from stdin..."
+  deyip **bekliyor**; alt süreçte stdin mutlaka kapatılmalı / null'a yönlendirilmeli.
+- **App server (asıl entegrasyon yolu):** `codex app-server` — JSON-RPC, transport olarak
+  `stdio://` (varsayılan) veya `ws://IP:PORT`, WebSocket için token/JWT auth seçenekleri
+  var. `generate-json-schema` ile protokol şeması çıkarıldı (test edildi). Şemada
+  sunucunun istemciye sorduğu onay istekleri ayrı tipler olarak tanımlı:
+  `CommandExecutionRequestApproval`, `FileChangeRequestApproval`, `ApplyPatchApproval`,
+  `ExecCommandApproval`, `PermissionsRequestApproval`, `McpServerElicitationRequest`.
+  VS Code eklentisinin kullandığı yol da bu.
+- **ACP:** Yerleşik değil. Zed'in açık kaynak `codex-acp` adaptörü var (paket adı
+  `@zed-industries/codex-acp` → `@agentclientprotocol/codex-acp` geçişinde) — Kaynak.
+- **Onay yakalama:** ✅ app-server üzerinden programatik (yukarıdaki istek tipleri).
+  `exec` modunda onaylar etkileşimli sorulamaz; sadece politika ile (`-a never`,
+  `-s read-only/workspace-write`) önceden belirlenir.
+- **Windows sorunları (Kaynak):**
+  - `codex exec` script/arka plan süreçlerinden çağrılınca stdin yüzünden asılı kalabiliyor.
+  - `-s workspace-write` native Windows'ta yazmaları read-only gibi reddedebiliyor (issue #34958).
+  - Üst süreç, resources klasörü PATH'te olmayan bir `codex.exe` bulursa exec başarısız olabiliyor (#28278).
+  - Shell seçimi Windows'ta yanlış olabiliyor (WSL bash vs Git Bash).
+
+### 2.3 Gemini CLI
+
+- **Headless:** ⚠️ Kısmen test edildi. `gemini -p "<prompt>" -o stream-json` seçeneği var
+  (`text` / `json` / `stream-json`), ama giriş yapılmadığı için istek
+  "Please set an Auth method..." hatasıyla döndü. Giriş yapıldıktan sonra tekrar test edilmeli.
+- **ACP:** ✅ **Yerleşik**, test edildi. `gemini --acp` + `initialize` isteğine geçerli cevap
+  geldi: `protocolVersion: 1`, `loadSession: true`, görsel/ses/gömülü bağlam desteği,
+  MCP http/sse desteği, 4 auth yöntemi (Google OAuth, API key, Vertex AI, gateway).
+  `initialize` giriş gerektirmiyor.
+- **Onay yakalama:** ✅ ACP'nin `session/request_permission` isteğiyle (protokol standardı).
+  Headless `-p` modunda ise sadece `--approval-mode` (default / auto_edit / yolo / plan)
+  ve policy dosyalarıyla önceden belirlenebiliyor.
+- **Windows sorunları (Kaynak):** Windows Terminal'de basit promptlarda bile
+  30 sn – birkaç dk yavaşlık raporları var. `--acp` alt süreci `cmd /c` ile başlatılınca
+  kapatıldıktan sonra arkada `node.exe` kalabiliyor (bu makinede gözlendi) — süreç
+  ağacının tamamı sonlandırılmalı.
+
+### 2.4 Antigravity CLI (`agy`) — kurulu değil, sadece kaynak
+
+- **Headless:** `agy -p` + `--output-format json` (tek zarf: status, duration, num_turns,
+  conversation_id, usage) veya `stream-json` (NDJSON). `--input-format stream-json`
+  çift yönlü akış sağlıyor; `--json-schema` ile yapılandırılmış çıktı.
+- **ACP:** Çelişkili kaynaklar. `agy acp` adında bir transport'tan bahseden güncel bir
+  issue var (#1862); bazı projeler ise yerleşik ACP olmadığını söyleyip headless
+  stream-json üzerine ACP sarmalayıcısı yazmış (`sibbl/google-antigravity-acp`).
+  Kurulduktan sonra `agy --help` ile doğrulanmalı.
+- **Onay yakalama:** Belirsiz; ACP varsa `session/request_permission` üzerinden.
+- **Windows sorunları:** `agy -p` Windows'ta TTY olmayan bağlamlarda (alt süreç,
+  yönlendirilmiş çıktı) **süresiz asılı kalıyor** raporu var (issue #318). Bu, köprü
+  için doğrudan engel olabilir.
+
+## 3. Önerilen entegrasyon yolları
+
+| Agent | Önerilen yol | Onay yakalama | Olgunluk | Not |
+|---|---|---|---|---|
+| Claude Code | **Python `claude-agent-sdk`** (`ClaudeSDKClient`) | `can_use_tool` callback (test edildi) | Yüksek | Async, köprüyle aynı süreçte. sdist'ten kur + `cli_path` ile native `claude.exe`. AŞAMA 1'in temeli. |
+| Codex CLI | **`codex app-server` (stdio JSON-RPC)** | Sunucu → istemci onay istekleri | Orta (experimental) | Alternatif: `codex-acp`. `exec --json` sadece salt-okur görevler için. |
+| Gemini CLI | **`gemini --acp`** | `session/request_permission` | Orta-yüksek | Önce giriş yapılmalı. |
+| Antigravity (`agy`) | **ACP (varsa) / headless stream-json** | ACP ile; yoksa yok | Düşük | Kurulu değil; Windows'ta non-TTY asılma riski. En son ele alınmalı. |
+
+**Mimari sonuç:** Gemini, Codex (adaptörle) ve muhtemelen agy ACP konuşabildiği için,
+köprünün ortak olay şeması **ACP kavramlarına yakın** tasarlanmalı (oturum, prompt
+turu, mesaj parçası, araç çağrısı, izin isteği / cevabı, bitiş). Böylece:
+- Claude adapter'ı: SDK olaylarını → ortak şema,
+- Gemini / agy adapter'ı: ACP JSON-RPC → ortak şema (neredeyse birebir),
+- Codex adapter'ı: app-server JSON-RPC → ortak şema.
+
+## Kaynaklar
+
+- Claude Agent SDK troubleshooting: https://code.claude.com/docs/en/agent-sdk/troubleshooting
+- claude-agent-acp: https://github.com/agentclientprotocol/claude-agent-acp
+- Zed ACP: https://zed.dev/acp · Codex in Zed: https://zed.dev/blog/codex-is-live-in-zed
+- Codex issues: https://github.com/openai/codex/issues/34958 · https://github.com/openai/codex/issues/28278
+- codex exec asılma rehberi: https://openclawdc.com/blog/codex-exec-hangs-forever/
+- Antigravity headless: https://antigravity.google/docs/cli/headless/
+- agy ACP: https://github.com/google-antigravity/antigravity-cli/issues/1862 · https://github.com/sibbl/google-antigravity-acp
+- agy Windows asılma: https://github.com/google-antigravity/antigravity-cli/issues/318
+- Gemini CLI Windows yavaşlık: https://discuss.ai.google.dev/t/gemini-cli-on-windows/143656
