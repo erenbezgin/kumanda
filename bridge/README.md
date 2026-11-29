@@ -1,0 +1,176 @@
+# kumanda köprüsü (bridge)
+
+Windows'ta çalışan küçük bir servis. Bu bilgisayardaki AI kodlama agent'larını
+(şimdilik **Claude Code**) bir WebSocket üzerinden telefondan yönetmeyi sağlar:
+oturum açma, prompt gönderme, araç onaylarını (dosya yazma, komut çalıştırma…)
+telefondan verme ya da reddetme.
+
+- Protokol: [SCHEMA.md](SCHEMA.md) (JSON-RPC 2.0, ACP adlarıyla)
+- Agent'larla ilgili keşif bulguları: [../FINDINGS.md](../FINDINGS.md)
+
+## Gereksinimler
+
+- Windows 10/11. Süreç ağacı yönetimi için Windows Job Object kullanılır.
+- **Python 3.11 veya üstü** (3.12 önerilir). Python 3.10.0'daki bir dataclass hatası
+  pytest'i çökertiyor. `py -0p` ile kurulu sürümleri görebilirsiniz.
+- **Claude Code CLI** kurulu ve giriş yapılmış olmalı. Bir kez `claude` çalıştırıp giriş
+  yapın. Köprü sizin CLI'ınızı ve hesabınızı kullanır.
+
+## Kurulum
+
+```powershell
+cd bridge
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install --upgrade pip
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+`requirements.txt`, `claude-agent-sdk` paketini küçük kaynak paketinden (sdist, ~0,4 MB)
+kurar. PyPI'deki platform paketi kendi `claude.exe`'sini taşıdığı için ~170 MB'tır ve
+yavaş bağlantılarda takılabilir. Köprü zaten kurulu olan CLI'ınızı kullanır.
+
+## Ayarlar
+
+İlk çalıştırmada `config.example.toml`, `config.toml` olarak kopyalanır. Ayarlarınızı
+`config.toml`'da yapın. Bu dosya kişisel yollar içerdiği için git'e girmez.
+
+**En önemli ayar `allowed_roots`.** Oturumlar yalnızca bu klasörlerin içinde açılabilir.
+Liste boşken hiçbir oturum açılamaz:
+
+```toml
+allowed_roots = ["C:/Users/ben/projeler"]
+```
+
+| Ayar | Varsayılan | |
+|---|---|---|
+| `server.host` / `server.port` | `127.0.0.1` / `8765` | Dinlenen adres |
+| `claude.cli_path` | boş (otomatik) | `claude.exe` yolu. `.cmd` kabul edilmez. |
+| `claude.setting_sources` | `["user", "project", "local"]` | Yüklenecek Claude ayarları ve CLAUDE.md dosyaları |
+| `claude.permission_mode` | `default` | `default`, `acceptEdits` veya `plan`. `bypassPermissions` bilerek yasak. |
+| `permissions.timeout_seconds` | `600` | Cevapsız onay bu sürenin sonunda otomatik reddedilir |
+| `storage.data_dir` | `.data` | Token ve veritabanı klasörü |
+| `storage.replay_limit` | `200` | Yeniden bağlanan istemciye tekrar gönderilecek en fazla olay |
+
+`cli_path` boşsa CLI sırasıyla şu yollarda aranır:
+`%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`, ardından
+`~\.local\bin\claude.exe`, ardından `PATH`'teki `claude.exe`.
+
+## Çalıştırma
+
+```powershell
+cd bridge
+.venv\Scripts\python -m kumanda_bridge
+```
+
+İlk çalıştırmada rastgele bir erişim token'ı üretilir (`.data/token`) ve terminale bir
+**QR kod** ile eşleştirme adresi basılır. Token olmadan bağlantı kabul edilmez.
+
+| Seçenek | |
+|---|---|
+| `--config YOL` | Başka bir config dosyası kullan |
+| `--host` / `--port` | Config'teki adresi geçersiz kıl |
+| `--qr` | QR kodu ve eşleştirme adresini tekrar göster |
+| `--rotate-token` | Yeni token üret. Eşleşmiş cihazlar yeniden eşleşmeli. |
+| `--log-level debug` | Ayrıntılı log (CLI'ın stderr çıktısı dahil) |
+
+Kapatmak için `Ctrl+C`. Köprü kapanırken açık oturumları ve agent süreçlerini kapatır.
+uvicorn'un `--reload`/`--workers` modlarıyla çalıştırmayın: Windows'ta o modlar agent
+süreçlerini başlatamayan bir event loop'a geçer.
+
+## Test sayfası
+
+Köprü çalışırken tarayıcıda `http://127.0.0.1:8765/` adresini açın. QR'daki adresi
+açarsanız token kendiliğinden dolar. Değilse `.data/token` içeriğini yapıştırın.
+
+1. **Bağlan.**
+2. Proje klasörünü (`allowed_roots` içinde) yazıp **Oturum başlat**.
+3. Prompt yazıp **Gönder**.
+4. Claude bir araç için izin isteyince **Bekleyen onaylar** bölümünde kart çıkar:
+   - **İzin ver**
+   - **Reddet (devam etsin)**: isteğe bağlı not Claude'a iletilir.
+   - **Reddet ve durdur**: turn durur, sonuç `cancelled_by_user` olur.
+
+Sayfayı yenileseniz ya da bağlantı kopsa bile bekleyen onaylar ve son olaylar
+yeniden gelir.
+
+## Telefondan erişim
+
+Köprü varsayılan olarak yalnızca `127.0.0.1`'i dinler, yani dışarıdan erişilemez.
+Telefona açmanın yolları, güvenliden riskliye:
+
+1. **USB ile (adb):** `adb reverse tcp:8765 tcp:8765`. Telefon `127.0.0.1:8765`'e
+   bağlanır, köprü yine yalnızca yerel adresi dinler.
+2. **Tailscale gibi şifreli bir VPN:** `server.host`'u bilgisayarın Tailscale IP'si
+   yapın.
+3. **Yerel ağ (LAN) IP'si:** Bağlantı `ws://`, yani **şifresizdir**. Token dahil her
+   şey ağda düz metin gider. Yalnızca güvendiğiniz bir ağda kullanın.
+
+`127.0.0.1` dışında bir adres dinlenirken köprü başlangıçta uyarı verir.
+
+## Güvenlik modeli
+
+- **Token:** 256 bit, rastgele, sabit zamanlı karşılaştırılır. URL'de taşınmaz,
+  bağlantının ilk mesajında (`initialize`) gönderilir.
+- **`allowed_roots`:** Oturumun **başlatıldığı** klasörü sınırlar. Kontrol gerçek
+  yollarla yapılır: `..`, junction ve symlink ile dışarı çıkılamaz,
+  `C:\projeler-baska` gibi önek benzerlikleri geçmez. Bu bir sandbox değildir. Claude'un
+  klasör dışındaki erişimleri Claude Code'un kendi izin kurallarına tabidir. Onay
+  gerektirenler (yazma, komut çalıştırma, izinli dizin dışı erişim) telefona gelir.
+- **Onaylar:** `permission_mode = "default"` ile CLI'ın soracağı her araç izni
+  telefona gelir. Cevapsız onay süre dolunca reddedilir.
+- **Süreç ağacı:** Her agent süreci bir Windows Job Object'e bağlanır. Oturum
+  kapanınca, agent çıkınca ya da köprü çökünce agent'ın başlattığı tüm alt süreçler
+  sonlandırılır.
+- **Veri:** `.data/kumanda.db` oturumların tüm geçmişini tutar: promptlar, araç
+  girdileri, dosya içerikleri, çıktılar. `.data/token` erişim anahtarıdır. İkisi de
+  git dışındadır. Klasörü başkalarıyla paylaşmayın.
+
+## Testler
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+```
+
+| Test dosyası | Kapsam |
+|---|---|
+| `test_schema.py` | SDK mesajlarının ortak şemaya dönüşümü, `cancelled_by_user` kuralı, onay seçenekleri |
+| `test_security.py` | Token üretimi ve kontrolü, eşleştirme adresi |
+| `test_config.py` | `allowed_roots` (önek, `..`, junction, boş liste), config doğrulama, `cli_path` bulma |
+| `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar. Sahte agent kullanır. |
+| `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
+| `test_proctree.py` | Job Object ile alt süreç ağacının (öksüz kalanlar dahil) sonlandırılması |
+
+## Sorun giderme
+
+| Belirti | Çözüm |
+|---|---|
+| `Claude Code not found` / `CLINotFoundError` | `config.toml`'da `claude.cli_path`'i `claude.exe`'nin tam yoluna ayarlayın |
+| `cli_path bir .cmd dosyası` | npm'in `claude.cmd`'si değil, `...\claude-code\bin\claude.exe` |
+| `session/new` → `-32001` | Klasör `allowed_roots` içinde değil ya da liste boş |
+| pip büyük bir indirmede takılıyor | `requirements.txt` ile kurun (sdist kullanır) |
+| pytest `INTERNALERROR … _str_cache` | Python 3.10.0 hatası. venv'i Python 3.12 ile kurun. |
+| Port kullanımda | `--port 8766` |
+
+## Kod yapısı
+
+```
+kumanda_bridge/
+  __main__.py        komut satırı, başlangıç
+  config.py          config.toml, allowed_roots, cli_path bulma
+  security.py        token, QR eşleştirme
+  schema.py          ortak olay şeması (ACP adları), JSON-RPC yardımcıları
+  server.py          FastAPI uygulaması, WebSocket protokolü
+  hub.py             bağlı istemciler, yayın
+  sessions.py        oturum yöneticisi, olay kaydı
+  permissions.py     onay istekleri, zaman aşımı
+  store.py           SQLite
+  proctree.py        Job Object ile süreç ağacı
+  adapters/
+    claude.py          Claude oturumu (claude-agent-sdk)
+    claude_convert.py  SDK mesajı → ortak şema dönüşümü
+  static/test.html   test sayfası
+```
+
+Yeni bir agent eklemek için `adapters/` altına bir oturum sınıfı yazın
+(`sessions.AgentSession` arayüzü) ve olaylarını `schema.py`'deki türlere çevirin.
