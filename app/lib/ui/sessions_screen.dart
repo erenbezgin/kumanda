@@ -11,6 +11,7 @@ import '../state/providers.dart';
 import 'format.dart';
 import 'new_session_sheet.dart';
 import 'session_screen.dart';
+import 'widgets/agent_style.dart';
 import 'widgets/connection_banner.dart';
 
 class SessionsScreen extends ConsumerWidget {
@@ -163,7 +164,7 @@ class _ApprovalsCard extends StatelessWidget {
           ),
           for (final approval in approvals)
             ListTile(
-              leading: const Icon(Icons.pending_actions),
+              leading: AgentAvatar(state.sessions[approval.request.sessionId]?.agent ?? '', size: 32),
               title: Text('${approval.request.toolLabel} · ${approval.request.toolCall.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(folderName(state.sessions[approval.request.sessionId]?.cwd ?? approval.request.sessionId)),
               trailing: const Icon(Icons.chevron_right),
@@ -189,21 +190,22 @@ class _SessionTile extends StatelessWidget {
     final stateText = session.isOpen
         ? S.sessionState(session.state.name)
         : '${S.sessionState(session.state.name)} (${S.closeReason(session.closeReason)})';
-    final icon = switch (session.state) {
-      SessionState.running => Icon(Icons.play_circle_outline, color: colors.primary),
-      SessionState.closed => Icon(Icons.check_circle_outline, color: colors.outline),
-      _ => Icon(Icons.radio_button_unchecked, color: colors.secondary),
-    };
+    final agentTitle = state.agent(session.agent)?.title ?? S.agentName(session.agent);
+    final Widget? trailing = waiting > 0
+        ? Badge(label: Text('$waiting'), child: const Icon(Icons.pending_actions))
+        : session.state == SessionState.running
+        ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary))
+        : null;
     return ListTile(
-      leading: icon,
+      leading: AgentAvatar(session.agent, enabled: session.isOpen),
       title: Text(folderName(session.cwd)),
       subtitle: Text(
-        '${S.agentName(session.agent)} · $stateText · ${relativeTime(session.createdAt, now)}\n${session.cwd}',
+        '$agentTitle · $stateText · ${relativeTime(session.createdAt, now)}\n${session.cwd}',
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
       isThreeLine: true,
-      trailing: waiting > 0 ? Badge(label: Text('$waiting'), child: const Icon(Icons.pending_actions)) : null,
+      trailing: trailing,
       onTap: () => SessionsScreen.open(context, session.sessionId),
     );
   }

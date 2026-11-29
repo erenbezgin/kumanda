@@ -10,8 +10,10 @@ import '../protocol/models.dart';
 import '../state/bridge_store.dart';
 import '../state/providers.dart';
 import 'format.dart';
+import 'widgets/agent_style.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/shared_folder_warning.dart';
 import 'widgets/timeline_tiles.dart';
 
 class SessionScreen extends ConsumerStatefulWidget {
@@ -142,6 +144,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final sessionState = info?.state ?? SessionState.unknown;
     final running = sessionState == SessionState.running;
     final open = info?.isOpen ?? false;
+    final agentTitle = info == null ? '' : state.agent(info.agent)?.title ?? S.agentName(info.agent);
+    final neighbours = info == null || !open ? const <SessionInfo>[] : state.openSessionsIn(info.cwd, except: _id);
 
     // One extra row above the oldest item for history status and "load older".
     final header = _HistoryHeader(
@@ -155,13 +159,21 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 0,
+        title: Row(
           children: [
-            Text(info == null ? _id : folderName(info.cwd)),
-            Text(
-              info == null ? '' : '${S.agentName(info.agent)} · ${S.sessionState(sessionState.name)}',
-              style: theme.textTheme.bodySmall,
+            if (info != null) ...[AgentAvatar(info.agent, size: 34, enabled: open), const SizedBox(width: 10)],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(info == null ? _id : folderName(info.cwd), overflow: TextOverflow.ellipsis),
+                  Text(
+                    info == null ? '' : '$agentTitle · ${S.sessionState(sessionState.name)}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -180,6 +192,13 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         builder: (context, constraints) => Column(
           children: [
             const ConnectionBanner(),
+            if (neighbours.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+                child: SharedFolderWarning(
+                  agents: [for (final s in neighbours) state.agent(s.agent)?.title ?? S.agentName(s.agent)],
+                ),
+              ),
             Expanded(
               child: ListView.builder(
                 reverse: true, // newest at the bottom, and it stays there as events arrive
@@ -215,6 +234,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               top: false,
               child: open
                   ? _PromptBar(
+                      agent: agentTitle,
                       controller: _prompt,
                       running: running,
                       canSend: connected && sessionState == SessionState.idle && !_sending,
@@ -286,6 +306,7 @@ class _HistoryHeader extends StatelessWidget {
 
 class _PromptBar extends StatelessWidget {
   const _PromptBar({
+    required this.agent,
     required this.controller,
     required this.running,
     required this.canSend,
@@ -293,6 +314,7 @@ class _PromptBar extends StatelessWidget {
     required this.onStop,
   });
 
+  final String agent;
   final TextEditingController controller;
   final bool running;
   final bool canSend;
@@ -313,7 +335,7 @@ class _PromptBar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
               child: Row(
                 children: [
-                  Expanded(child: Text(S.agentWorking, style: theme.textTheme.bodySmall)),
+                  Expanded(child: Text(S.agentWorking(agent), style: theme.textTheme.bodySmall)),
                   TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: const Text(S.stop)),
                 ],
               ),
@@ -330,7 +352,7 @@ class _PromptBar extends StatelessWidget {
                     minLines: 1,
                     maxLines: 6,
                     textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(hintText: S.promptHint, isDense: true),
+                    decoration: InputDecoration(hintText: S.promptHint(agent), isDense: true),
                   ),
                 ),
                 const SizedBox(width: 8),
