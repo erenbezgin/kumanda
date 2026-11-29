@@ -13,3 +13,5 @@
   .dart_tool/, kişisel yollar. Şüphelendiğin dosyayı bana sor.
 - Her aşamanın sonunda `git push` yap ve bana kısa bir özet ver.
 - Geçmişi yeniden yazma (force push, rebase, amend) — sadece ileri commit.
+- Not: Geçmiş bir kez (Co-Authored-By temizliği için) yeniden yazıldı;
+  bundan sonra force push yok.
