@@ -5,6 +5,8 @@
 /// under the same names.
 library;
 
+import '../protocol/models.dart' show AgentAvailability;
+
 abstract final class S {
   static const appTitle = 'kumanda';
 
@@ -86,11 +88,31 @@ abstract final class S {
   };
 
   static String agentName(String agent) => switch (agent) {
-    'claude' => 'Claude',
-    'gemini' => 'Gemini',
+    'claude' => 'Claude Code',
+    'gemini' => 'Gemini CLI',
     'codex' => 'Codex',
     _ => agent,
   };
+
+  static String agentAvailability(AgentAvailability availability) => switch (availability) {
+    AgentAvailability.available => 'Hazır',
+    AgentAvailability.notInstalled => 'Kurulu değil',
+    AgentAvailability.notLoggedIn => 'Giriş yapılmamış',
+    AgentAvailability.unknown => 'Kullanılamıyor',
+  };
+
+  static const noAgents = 'Köprü henüz agent listesini göndermedi.';
+  static const noAgentAvailable = 'Bu köprüde şu an kullanılabilir agent yok.';
+
+  /// [agents] are the display names of agents with other open sessions in the folder.
+  static String sharedFolderWarning(List<String> agents) {
+    final names = agents.toSet().toList();
+    final joined = names.length == 1
+        ? names.single
+        : '${names.sublist(0, names.length - 1).join(', ')} ve ${names.last}';
+    final noun = names.length == 1 ? "agent'ı" : "agent'ları";
+    return 'Bu klasörde $joined $noun da çalışıyor, aynı dosyaları değiştirebilirler.';
+  }
 
   static const justNow = 'az önce';
   static String minutesAgo(int minutes) => '$minutes dk önce';
@@ -115,14 +137,14 @@ abstract final class S {
   static const foldersFailed = 'Klasörler alınamadı.';
 
   // ----------------------------------------------------------- session
-  static const promptHint = "Claude'a ne yapmasını istiyorsunuz?";
+  static String promptHint(String agent) => '$agent ne yapsın?';
   static const send = 'Gönder';
   static const stop = 'Durdur';
   static const closeSession = 'Oturumu kapat';
   static const closeSessionQuestion =
-      'Oturum kapatılsın mı? Çalışan iş durdurulur, Claude ve başlattığı tüm süreçler sonlandırılır.';
+      'Oturum kapatılsın mı? Çalışan iş durdurulur, agent ve başlattığı tüm süreçler sonlandırılır.';
   static const sessionIsClosed = 'Bu oturum kapalı. Yeni bir istek için yeni oturum başlatın.';
-  static const agentWorking = 'Claude çalışıyor…';
+  static String agentWorking(String agent) => '$agent çalışıyor…';
   static const loadOlder = 'Daha eski olayları yükle';
   static const loadingHistory = 'Geçmiş yükleniyor…';
   static const historyFailed = 'Geçmiş alınamadı.';
@@ -177,7 +199,7 @@ abstract final class S {
   static const approve = 'Onayla';
   static const deny = 'Reddet';
   static const denyAndStop = 'Reddet ve durdur';
-  static const denyNoteHint = "Not (isteğe bağlı, Reddet ile Claude'a iletilir)";
+  static const denyNoteHint = "Not (isteğe bağlı, Reddet ile agent'a iletilir)";
   static const expired = 'Süre doldu';
   static String timeLeft(String time) => 'Kalan süre: $time';
   static String answerSent(String optionId) => '${decision(optionId)}. Köprüye iletildi, sonuç bekleniyor…';
