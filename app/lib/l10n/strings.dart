@@ -1,0 +1,196 @@
+/// Every user-visible text of the app, in one place (Turkish for now).
+///
+/// Widgets never contain literal UI text; they read it from [S]. To add
+/// languages later, move these entries into ARB files (flutter gen-l10n)
+/// under the same names.
+library;
+
+abstract final class S {
+  static const appTitle = 'kumanda';
+
+  // ------------------------------------------------------------ common
+  static const cancel = 'Vazgeç';
+  static const retry = 'Tekrar dene';
+  static const retryNow = 'Şimdi dene';
+  static const close = 'Kapat';
+
+  // -------------------------------------------------------- connection
+  static const statusIdle = 'Eşleşmiş köprü yok.';
+  static const statusConnecting = 'Köprüye bağlanılıyor…';
+  static const statusWaiting = 'Köprüye bağlı değil. Tekrar denenecek.';
+  static const statusAuthFailed = "Köprü bu token'ı kabul etmedi. Yeniden eşleştirin.";
+  static const connectionHelp =
+      'Köprü çalışıyor mu? USB ile bağlıysanız bilgisayarda '
+      '"adb reverse tcp:8765 tcp:8765" komutunu yeniden çalıştırın.';
+  static const repair = 'Yeniden eşleştir';
+  static String technicalDetail(String detail) => 'Ayrıntı: $detail';
+
+  // ----------------------------------------------------------- pairing
+  static const pairingTitle = 'Köprüye bağlan';
+  static const pairingIntro =
+      'Bilgisayarınızda köprüyü başlatın (python -m kumanda_bridge) ve terminalde çıkan '
+      'QR kodu okutun. QR kodu tekrar görmek için --qr seçeneğini kullanın.';
+  static const scanQr = 'QR kodu okut';
+  static const orTypeIt = 'ya da elle girin';
+  static const addressLabel = 'Adres';
+  static const addressHint = '127.0.0.1:8765';
+  static const addressHelper = 'USB ile adb reverse kullanıyorsanız 127.0.0.1:8765';
+  static const tokenLabel = 'Token';
+  static const tokenHelper = 'bridge/.data/token dosyasının içeriği';
+  static const showToken = "Token'ı göster";
+  static const hideToken = "Token'ı gizle";
+  static const connect = 'Bağlan';
+  static const invalidAddress = 'Adres geçersiz. Örnek: 127.0.0.1:8765';
+  static const invalidToken = 'Token geçersiz görünüyor: en az 32 karakter olmalı, boşluk içermemeli.';
+  static const notAPairingCode = 'Bu bir kumanda eşleştirme kodu değil.';
+  static const pairingSaveFailed = 'Eşleştirme kaydedilemedi.';
+
+  // ----------------------------------------------------------- scanner
+  static const scannerTitle = 'QR kodu okut';
+  static const scannerHint = 'Köprünün terminalindeki QR kodu çerçeveye getirin.';
+  static const cameraDenied = 'Kamera izni verilmedi. Ayarlardan izin verin ya da adresi elle girin.';
+  static String cameraFailed(String detail) => 'Kamera açılamadı: $detail';
+  static const torch = 'Fener';
+
+  // ---------------------------------------------------------- sessions
+  static const sessionsTitle = 'Oturumlar';
+  static const activeSessions = 'Aktif';
+  static const finishedSessions = 'Bitmiş';
+  static const noSessions = 'Henüz oturum yok.\nYeni bir oturum başlatmak için aşağıdaki düğmeye dokunun.';
+  static const newSession = 'Yeni oturum';
+  static const refresh = 'Yenile';
+  static const forgetPairing = 'Eşleştirmeyi kaldır';
+  static const forgetPairingQuestion =
+      "Bu telefondaki köprü adresi ve token silinsin mi? Tekrar bağlanmak için QR kodu yeniden okutmanız gerekir.";
+  static const forget = 'Kaldır';
+  static String pendingApprovals(int count) => '$count onay bekliyor';
+  static String connectedTo(String address, String version) =>
+      version.isEmpty ? 'Köprü: $address' : 'Köprü: $address · sürüm $version';
+
+  static String sessionState(String state) => switch (state) {
+    'starting' => 'Başlıyor',
+    'idle' => 'Hazır',
+    'running' => 'Çalışıyor',
+    'closed' => 'Kapalı',
+    _ => 'Bilinmiyor',
+  };
+
+  static String closeReason(String? reason) => switch (reason) {
+    'client' => 'kapatıldı',
+    'agent_exited' => 'agent kapandı',
+    'bridge_shutdown' => 'köprü kapandı',
+    'bridge_restart' => 'köprü yeniden başladı',
+    'start_failed' => 'başlatılamadı',
+    null => 'kapandı',
+    _ => reason,
+  };
+
+  static String agentName(String agent) => switch (agent) {
+    'claude' => 'Claude',
+    'gemini' => 'Gemini',
+    'codex' => 'Codex',
+    _ => agent,
+  };
+
+  static const justNow = 'az önce';
+  static String minutesAgo(int minutes) => '$minutes dk önce';
+  static String hoursAgo(int hours) => '$hours sa önce';
+  static String daysAgo(int days) => '$days gün önce';
+
+  // ------------------------------------------------------- new session
+  static const newSessionTitle = 'Yeni oturum';
+  static const agentLabel = 'Agent';
+  static const folderLabel = 'Klasör';
+  static const allowedFolders = 'İzinli klasörler';
+  static const noAllowedRoots =
+      'Köprüde izinli klasör yok. Bilgisayarda bridge/config.toml dosyasındaki allowed_roots '
+      'listesine bir klasör ekleyip köprüyü yeniden başlatın.';
+  static const noSubfolders = 'Bu klasörde alt klasör yok. Oturumu burada başlatabilirsiniz.';
+  static const foldersTruncated = 'Liste uzun olduğu için kısaltıldı.';
+  static const upOneFolder = 'Üst klasör';
+  static const backToRoots = 'İzinli klasörlere dön';
+  static const startHere = 'Bu klasörde başlat';
+  static const pickFolderFirst = 'Önce izinli klasörlerden birini açın.';
+  static const startingSession = 'Oturum başlatılıyor…';
+  static const foldersFailed = 'Klasörler alınamadı.';
+
+  // ----------------------------------------------------------- session
+  static const promptHint = "Claude'a ne yapmasını istiyorsunuz?";
+  static const send = 'Gönder';
+  static const stop = 'Durdur';
+  static const closeSession = 'Oturumu kapat';
+  static const closeSessionQuestion =
+      'Oturum kapatılsın mı? Çalışan iş durdurulur, Claude ve başlattığı tüm süreçler sonlandırılır.';
+  static const sessionIsClosed = 'Bu oturum kapalı. Yeni bir istek için yeni oturum başlatın.';
+  static const agentWorking = 'Claude çalışıyor…';
+  static const loadOlder = 'Daha eski olayları yükle';
+  static const loadingHistory = 'Geçmiş yükleniyor…';
+  static const historyFailed = 'Geçmiş alınamadı.';
+  static const emptyTimeline = 'Henüz mesaj yok. Aşağıya bir istek yazın.';
+  static const you = 'Siz';
+  static const thinking = 'Düşünme';
+  static String sessionStarted(String cwd) => 'Oturum başladı · $cwd';
+  static String sessionClosedNotice(String? reason) => 'Oturum kapandı (${closeReason(reason)})';
+  static String agentErrorNotice(String message) => 'Agent hatası: $message';
+
+  static const turnCompleted = 'Tamamlandı';
+  static const turnCancelled = 'Durduruldu';
+  static const turnFailed = 'Hata';
+  static String stopReason(String? reason) => switch (reason) {
+    'max_tokens' => 'yanıt uzunluk sınırına ulaştı',
+    'max_turn_requests' => 'adım sınırına ulaştı',
+    'refusal' => 'agent reddetti',
+    _ => '',
+  };
+  static String seconds(int value) => '$value sn';
+  static String minutesSeconds(int minutes, int seconds) => '$minutes dk $seconds sn';
+
+  // -------------------------------------------------------- tool calls
+  static const toolAwaitingApproval = 'Onay bekliyor';
+  static const toolRunning = 'Çalışıyor';
+  static const toolCompleted = 'Tamamlandı';
+  static const toolFailed = 'Başarısız';
+  static const input = 'Girdi';
+  static const output = 'Çıktı';
+  static const subagent = 'Alt agent';
+  static String note(String text) => 'Not: $text';
+  static String decision(String optionId) => switch (optionId) {
+    'allow' => 'Onaylandı',
+    'deny' => 'Reddedildi',
+    'deny_and_stop' => 'Reddedildi ve durduruldu',
+    _ => optionId,
+  };
+  static String decidedBy(String decidedBy) => switch (decidedBy) {
+    'client' => '',
+    'timeout' => 'süre doldu',
+    'cancel' => 'durduruldu',
+    'session_closed' => 'oturum kapandı',
+    'bridge_restart' => 'köprü yeniden başladı',
+    'aborted' => 'iptal edildi',
+    _ => decidedBy,
+  };
+  static String moreLines(int count) => '… $count satır daha';
+  static const showAll = 'Tamamını göster';
+
+  // ---------------------------------------------------------- approvals
+  static const approvalNeeded = 'Onay gerekiyor';
+  static const approve = 'Onayla';
+  static const deny = 'Reddet';
+  static const denyAndStop = 'Reddet ve durdur';
+  static const denyNoteHint = "Not (isteğe bağlı, Reddet ile Claude'a iletilir)";
+  static const expired = 'Süre doldu';
+  static String timeLeft(String time) => 'Kalan süre: $time';
+  static String answerSent(String optionId) => '${decision(optionId)}. Köprüye iletildi, sonuç bekleniyor…';
+  static const answerNeedsConnection = 'Cevap göndermek için köprüye bağlı olmalısınız.';
+  static String blockedPath(String path) => 'İzin dışı yol: $path';
+  static String decisionReason(String reason) => 'Gerekçe: $reason';
+
+  // ------------------------------------------------------------- errors
+  static const errorNotConnected = 'Köprüye bağlı değil.';
+  static const errorTimeout = 'Köprü zamanında cevap vermedi.';
+  static const errorSessionBusy = 'Oturum meşgul: önceki istek hâlâ çalışıyor.';
+  static const errorSessionNotFound = 'Oturum bulunamadı ya da kapalı.';
+  static const errorPathNotAllowed = 'Bu klasör izinli klasörlerin dışında.';
+  static String errorAgentStart(String detail) => 'Agent başlatılamadı: $detail';
+  static String errorGeneric(String detail) => 'Hata: $detail';
+}
