@@ -21,12 +21,15 @@
   main { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   h1 { font-size: 18px; margin: 0; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px;
+          grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   input, textarea, select, button { font: inherit; color: inherit; }
   input, textarea, select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
   .grow { flex: 1 1 220px; }
+  select { max-width: 100%; }
+  #conn-info, #session-info, .perm strong { overflow-wrap: anywhere; }
   textarea { width: 100%; min-height: 72px; resize: vertical; }
   button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -312,7 +315,7 @@ function renderPermissions() {
   box.replaceChildren();
   if (!state.pending.size) { box.append(el("span", { class: "muted", text: "yok" })); return; }
   for (const [id, p] of state.pending) {
-    const note = el("input", { class: "grow perm-note", placeholder: "Not (reddederken Claude'a iletilir)" });
+    const note = el("input", { class: "grow perm-note", placeholder: "Not (yalnızca \"Reddet\" ile Claude'a iletilir)" });
     box.append(el("div", { class: "perm", "data-id": id, "data-tool": p.toolCall.toolName || "" },
       el("strong", { text: p.toolCall.title }),
       el("div", { class: "muted", text:
