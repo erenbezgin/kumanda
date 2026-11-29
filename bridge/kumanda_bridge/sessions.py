@@ -10,6 +10,7 @@ from contextlib import suppress
 from typing import Any, Protocol
 
 from . import schema as s
+from .agents import CLAUDE, CODEX, GEMINI, AgentRegistry, AgentStatus
 from .config import Config, resolve_session_cwd
 from .errors import AgentStartError, SessionNotFound
 from .hub import Hub
@@ -38,21 +39,34 @@ class AgentSession(Protocol):
     async def close(self) -> None: ...
 
 
-SessionFactory = Callable[["SessionManager", str, str], AgentSession]
+SessionFactory = Callable[["SessionManager", str, str, AgentStatus], AgentSession]
 
 
-def claude_session_factory(manager: SessionManager, session_id: str, cwd: str) -> AgentSession:
+def agent_session_factory(manager: SessionManager, session_id: str, cwd: str, status: AgentStatus) -> AgentSession:
+    """Start the adapter for ``status.id``; ``status.command`` says how to run its CLI."""
+    emit = lambda update: manager.emit(session_id, update)  # noqa: E731
+    on_agent_info = lambda info: manager.on_agent_info(session_id, info)  # noqa: E731
+    if status.id == CODEX:
+        from .adapters.codex import CodexSession
+
+        return CodexSession(session_id=session_id, cwd=cwd, command=status.command, broker=manager.broker,
+                            emit=emit, on_agent_info=on_agent_info)
+    if status.id == GEMINI:
+        from .adapters.acp import GeminiSession
+
+        return GeminiSession(session_id=session_id, cwd=cwd, command=status.command, broker=manager.broker,
+                             emit=emit, on_agent_info=on_agent_info)
     from .adapters.claude import ClaudeSession
 
     return ClaudeSession(
         session_id=session_id,
         cwd=cwd,
-        cli_path=manager.cli_path,
+        cli_path=status.command[0] if status.command else manager.cli_path,
         setting_sources=manager.config.setting_sources,
         permission_mode=manager.config.permission_mode,
         broker=manager.broker,
-        emit=lambda update: manager.emit(session_id, update),
-        on_agent_info=lambda info: manager.on_agent_info(session_id, info),
+        emit=emit,
+        on_agent_info=on_agent_info,
     )
 
 
@@ -64,12 +78,14 @@ class SessionManager:
         store: Store,
         hub: Hub,
         cli_path: str | None,
-        session_factory: SessionFactory = claude_session_factory,
+        session_factory: SessionFactory = agent_session_factory,
+        registry: AgentRegistry | None = None,
     ):
         self.config = config
         self.store = store
         self.hub = hub
         self.cli_path = cli_path
+        self.registry = registry or AgentRegistry(config)
         self.broker = PermissionBroker(store, self.emit, hub.broadcast, config.permission_timeout_seconds)
         self._factory = session_factory
         self._sessions: dict[str, AgentSession] = {}
@@ -142,11 +158,16 @@ class SessionManager:
             extra["message"] = message
         self._set_state(session_id, s.STATE_CLOSED, **extra)
 
-    async def new_session(self, cwd: object) -> dict[str, Any]:
+    async def new_session(self, cwd: object, agent: str = CLAUDE) -> dict[str, Any]:
         real_cwd = resolve_session_cwd(cwd, self.config.allowed_roots)  # raises PathNotAllowed
+        status = self.registry.get(agent, fresh=True)
+        if status is None:
+            raise AgentStartError(f"unknown agent: {agent}")
+        if not status.available:
+            raise AgentStartError(status.message)
         session_id = f"sess_{uuid.uuid4().hex}"
-        self.store.create_session(session_id, "claude", real_cwd, s.utc_now())
-        session = self._factory(self, session_id, real_cwd)
+        self.store.create_session(session_id, agent, real_cwd, s.utc_now())
+        session = self._factory(self, session_id, real_cwd, status)
         self._sessions[session_id] = session
         try:
             await session.start()
@@ -157,8 +178,8 @@ class SessionManager:
             raise AgentStartError(str(e)) from e
         if session.task is not None:
             session.task.add_done_callback(lambda _t: self._on_runner_exit(session_id))
-        self._set_state(session_id, s.STATE_IDLE, agent="claude", cwd=real_cwd)
-        log.info("session %s started in %s", session_id, real_cwd)
+        self._set_state(session_id, s.STATE_IDLE, agent=agent, cwd=real_cwd)
+        log.info("session %s (%s) started in %s", session_id, agent, real_cwd)
         return {"sessionId": session_id, "cwd": real_cwd}
 
     def _on_runner_exit(self, session_id: str) -> None:

@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import kumanda_bridge.server as server_mod
 from kumanda_bridge import schema as s
+from kumanda_bridge.agents import AVAILABLE, NOT_LOGGED_IN, AgentRegistry, AgentStatus
 from kumanda_bridge.config import Config
 from kumanda_bridge.errors import SessionBusy
 from kumanda_bridge.hub import Hub
@@ -22,8 +23,9 @@ TOKEN = "test-token-0123456789-abcdefghijklmnopqrstuv"
 class FakeSession:
     """Echo agent: a prompt containing 'write' asks for a Write approval first."""
 
-    def __init__(self, manager, session_id, cwd):
+    def __init__(self, manager, session_id, cwd, status=None):
         self.manager, self.session_id, self.cwd = manager, session_id, cwd
+        self.agent = status.id if status else "claude"
         self.task = None
         self.busy = self.closing = self.closed = False
 
@@ -87,7 +89,13 @@ def env(tmp_path):
         config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5)
         store = Store(tmp_path / "kumanda.db")
         hub = Hub()
-        manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession)
+        registry = AgentRegistry(config, lambda c: [
+            AgentStatus("claude", "Claude Code", AVAILABLE, "Hazır", ("claude.exe",)),
+            AgentStatus("codex", "Codex", AVAILABLE, "Hazır", ("codex.exe",)),
+            AgentStatus("gemini", "Gemini CLI", NOT_LOGGED_IN, "GEMINI_API_KEY ayarlanmamış."),
+        ])
+        manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession,
+                                 registry=registry)
         app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager))
         try:
             with TestClient(app) as client:
@@ -224,16 +232,40 @@ def test_folders_list_browses_only_inside_allowed_roots(env):
         assert peer.response(3)["error"]["code"] == s.PATH_NOT_ALLOWED
 
 
-def test_session_new_accepts_only_supported_agents(env):
+def test_agents_report_their_status_and_only_available_ones_start(env):
     make, projects, _ = env
     with make() as client, client.websocket_connect("/ws") as ws:
         peer = Peer(ws)
-        assert peer.initialize()["agents"] == ["claude"]
-        peer.rpc(1, "session/new", cwd=str(projects), agent="claude")
-        assert peer.response(1)["result"]["sessionId"].startswith("sess_")
-        peer.rpc(2, "session/new", cwd=str(projects), agent="gemini")
-        error = peer.response(2)["error"]
-        assert error["code"] == s.INVALID_PARAMS and "gemini" in error["message"]
+        agents = peer.initialize()["agents"]
+        assert [(a["id"], a["status"]) for a in agents] == [
+            ("claude", "available"), ("codex", "available"), ("gemini", "not_logged_in")]
+        assert agents[2] == {"id": "gemini", "title": "Gemini CLI", "status": "not_logged_in",
+                             "message": "GEMINI_API_KEY ayarlanmamış."}
+        peer.rpc(1, "session/new", cwd=str(projects), agent="codex")
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/list")
+        [info] = peer.response(2)["result"]["sessions"]
+        assert (info["sessionId"], info["agent"]) == (sid, "codex")
+        started = next(m for m in peer.updates if m["params"]["update"].get("cwd"))
+        assert started["params"]["update"]["agent"] == "codex"
+        peer.rpc(3, "session/new", cwd=str(projects), agent="gemini")
+        error = peer.response(3)["error"]
+        assert error["code"] == s.AGENT_START_FAILED and "GEMINI_API_KEY" in error["message"]
+        peer.rpc(4, "session/new", cwd=str(projects), agent="copilot")
+        assert peer.response(4)["error"]["code"] == s.INVALID_PARAMS
+
+
+def test_several_agents_can_work_in_the_same_folder(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        for request_id, agent in enumerate(["claude", "codex", "claude"], 1):
+            peer.rpc(request_id, "session/new", cwd=str(projects / "app"), agent=agent)
+            assert "sessionId" in peer.response(request_id)["result"]
+        peer.rpc(9, "session/list")
+        sessions = peer.response(9)["result"]["sessions"]
+        assert sorted(s_["agent"] for s_ in sessions if s_["state"] == "idle") == ["claude", "claude", "codex"]
 
 
 def test_empty_allowed_roots_refuses_every_session(env):

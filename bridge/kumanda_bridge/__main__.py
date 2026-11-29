@@ -45,6 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Imported late so --help and --version work without the heavy dependencies.
     import uvicorn
 
+    from .agents import AgentRegistry
     from .config import ConfigError, find_cli_path, load_config
     from .hub import Hub
     from .security import TOKEN_FILE_NAME, is_loopback_host, load_or_create_token, pairing_url, print_pairing
@@ -56,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = load_config(args.config)
         if args.host or args.port:
             config = dataclasses.replace(config, host=args.host or config.host, port=args.port or config.port)
-        cli_path, cli_source = find_cli_path(config.cli_path)
+        cli_path, _ = find_cli_path(config.cli_path)
     except ConfigError as e:
         log.error("%s", e)
         return 2
@@ -71,10 +72,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         log.info("Token: %s (QR kodu tekrar görmek için --qr)", config.data_dir / TOKEN_FILE_NAME)
 
-    if cli_path:
-        log.info("Claude CLI: %s (%s)", cli_path, cli_source)
-    else:
-        log.warning("Claude CLI (claude.exe) bulunamadı; config.toml'da claude.cli_path ayarlayın.")
+    registry = AgentRegistry(config)
+    for status in registry.statuses():
+        where = f" ({status.command[-1]})" if status.command else ""
+        if status.available:
+            log.info("%s: hazır%s", status.title, where)
+        else:
+            log.warning("%s: %s%s", status.title, status.message, where)
     if config.allowed_roots:
         for root in config.allowed_roots:
             log.info("İzinli kök: %s", root)
@@ -89,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     store = Store(config.data_dir / "kumanda.db")
     hub = Hub()
-    manager = SessionManager(config=config, store=store, hub=hub, cli_path=cli_path)
+    manager = SessionManager(config=config, store=store, hub=hub, cli_path=cli_path, registry=registry)
     app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager))
     log.info("Test sayfası: http://%s:%s/", config.host, config.port)
     try:

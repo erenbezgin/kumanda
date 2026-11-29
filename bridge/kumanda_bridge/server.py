@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 from . import __version__
 from . import schema as s
+from .agents import AGENT_IDS
 from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, SessionBusy, SessionClosed, SessionNotFound
 from .hub import Connection, Hub
@@ -173,7 +174,7 @@ class ClientConnection:
                 {
                     "protocolVersion": s.PROTOCOL_VERSION,
                     "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": __version__},
-                    "agents": list(s.AGENTS),
+                    "agents": [status.to_json() for status in manager.registry.statuses()],
                     "sessions": manager.list_sessions(),
                     "latestSeq": store.latest_seq(),
                     "replay": {"count": len(replay), "truncated": missed > len(replay)},
@@ -258,10 +259,12 @@ class ClientConnection:
 
     async def _session_new(self, params: dict[str, Any]) -> Any:
         agent = params.get("agent")
-        if agent is not None and agent not in s.AGENTS:
-            raise s.RpcError(s.INVALID_PARAMS, f"unknown agent {agent!r}; supported: {', '.join(s.AGENTS)}")
+        if agent is None:
+            agent = AGENT_IDS[0]
+        if agent not in AGENT_IDS:
+            raise s.RpcError(s.INVALID_PARAMS, f"unknown agent {agent!r}; supported: {', '.join(AGENT_IDS)}")
         try:
-            return await self.bridge.manager.new_session(params.get("cwd"))
+            return await self.bridge.manager.new_session(params.get("cwd"), agent)
         except PathNotAllowed as e:
             raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
         except AgentStartError as e:
