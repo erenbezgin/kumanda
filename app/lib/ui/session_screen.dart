@@ -1,0 +1,339 @@
+/// One session: the live timeline, its pending approvals and the prompt box.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../l10n/strings.dart';
+import '../protocol/jsonrpc.dart';
+import '../protocol/models.dart';
+import '../state/bridge_store.dart';
+import '../state/providers.dart';
+import 'format.dart';
+import 'widgets/approval_card.dart';
+import 'widgets/connection_banner.dart';
+import 'widgets/timeline_tiles.dart';
+
+class SessionScreen extends ConsumerStatefulWidget {
+  const SessionScreen({super.key, required this.sessionId});
+
+  final String sessionId;
+
+  @override
+  ConsumerState<SessionScreen> createState() => _SessionScreenState();
+}
+
+class _SessionScreenState extends ConsumerState<SessionScreen> {
+  final _prompt = TextEditingController();
+  bool _sending = false;
+  String? _historyError;
+
+  String get _id => widget.sessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureHistory());
+  }
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  void _ensureHistory({bool older = false}) {
+    if (!mounted || !ref.read(bridgeStatusProvider).isConnected) return; // retried on reconnect
+    final store = ref.read(bridgeStoreProvider.notifier);
+    if (!older && ref.read(bridgeStoreProvider).timeline(_id).historyLoaded) return;
+    if (store.isLoadingHistory(_id)) return;
+    setState(() => _historyError = null);
+    store.loadHistory(_id, older: older).then<void>(
+      (_) {
+        if (mounted) setState(() {});
+      },
+      onError: (Object e) {
+        if (mounted) setState(() => _historyError = errorText(e));
+      },
+    );
+    setState(() {}); // show the loading state
+  }
+
+  void _send() {
+    final text = _prompt.text.trim();
+    if (text.isEmpty) return;
+    if (!ref.read(bridgeStatusProvider).isConnected) {
+      showError(context, S.errorNotConnected);
+      return;
+    }
+    _prompt.clear();
+    setState(() => _sending = true);
+    // The response only comes when the turn ends; progress arrives as events.
+    // Only refusals (busy, closed session) are worth telling the user about.
+    ref.read(bridgeStoreProvider.notifier).prompt(_id, text).then<void>(
+      (_) {},
+      onError: (Object e) {
+        if (!mounted) return;
+        setState(() => _sending = false);
+        if (e is RpcException) {
+          showError(context, errorText(e));
+          if (_prompt.text.isEmpty) _prompt.text = text;
+        }
+      },
+    );
+  }
+
+  Future<void> _cancel() async {
+    try {
+      await ref.read(bridgeStoreProvider.notifier).cancel(_id);
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
+  Future<void> _close() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(S.closeSession),
+        content: const Text(S.closeSessionQuestion),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.close)),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false)) return;
+    try {
+      await ref.read(bridgeStoreProvider.notifier).closeSession(_id);
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
+  void _answer(PendingApproval approval, PermissionDecision decision, String? note) {
+    if (!ref.read(bridgeStoreProvider.notifier).answer(approval, decision, note: note)) {
+      showError(context, S.answerNeedsConnection);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(bridgeStatusProvider, (previous, next) {
+      if (next.isConnected && !(previous?.isConnected ?? false)) _ensureHistory();
+    });
+    ref.listen(bridgeStoreProvider.select((s) => s.sessions[_id]?.state), (previous, next) {
+      if (_sending && next != SessionState.idle) setState(() => _sending = false);
+    });
+
+    final theme = Theme.of(context);
+    final state = ref.watch(bridgeStoreProvider);
+    final connected = ref.watch(bridgeStatusProvider.select((s) => s.isConnected));
+    final info = state.sessions[_id];
+    final timeline = state.timeline(_id);
+    final items = timeline.items;
+    final approvals = state.approvalsFor(_id);
+    final loading = ref.read(bridgeStoreProvider.notifier).isLoadingHistory(_id);
+    final sessionState = info?.state ?? SessionState.unknown;
+    final running = sessionState == SessionState.running;
+    final open = info?.isOpen ?? false;
+
+    // One extra row above the oldest item for history status and "load older".
+    final header = _HistoryHeader(
+      loading: loading,
+      error: _historyError,
+      canLoadOlder: timeline.historyLoaded && timeline.hasOlder,
+      empty: items.isEmpty && timeline.historyLoaded,
+      onRetry: () => _ensureHistory(),
+      onLoadOlder: () => _ensureHistory(older: true),
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(info == null ? _id : folderName(info.cwd)),
+            Text(
+              info == null
+                  ? ''
+                  : '${S.agentName(info.agent)} · ${S.sessionState(sessionState.name)}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          if (running && connected)
+            IconButton(tooltip: S.stop, icon: const Icon(Icons.stop_circle_outlined), onPressed: _cancel),
+          if (open)
+            PopupMenuButton<String>(
+              onSelected: (_) => _close(),
+              itemBuilder: (_) => const [PopupMenuItem(value: 'close', child: Text(S.closeSession))],
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          const ConnectionBanner(),
+          Expanded(
+            child: ListView.builder(
+              reverse: true, // newest at the bottom, and it stays there as events arrive
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: items.length + 1,
+              itemBuilder: (context, index) {
+                if (index == items.length) return header;
+                final item = items[items.length - 1 - index];
+                return TimelineTile(key: ValueKey(item.seq), item: item);
+              },
+            ),
+          ),
+          if (approvals.isNotEmpty)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final approval in approvals)
+                      ApprovalCard(
+                        key: ValueKey(approval.request.permissionId),
+                        request: approval.request,
+                        sent: approval.sent,
+                        enabled: connected,
+                        onAnswer: (decision, note) => _answer(approval, decision, note),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          SafeArea(
+            top: false,
+            child: open
+                ? _PromptBar(
+                    controller: _prompt,
+                    running: running,
+                    canSend: connected && sessionState == SessionState.idle && !_sending,
+                    onSend: _send,
+                    onStop: connected ? _cancel : null,
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryHeader extends StatelessWidget {
+  const _HistoryHeader({
+    required this.loading,
+    required this.error,
+    required this.canLoadOlder,
+    required this.empty,
+    required this.onRetry,
+    required this.onLoadOlder,
+  });
+
+  final bool loading;
+  final String? error;
+  final bool canLoadOlder;
+  final bool empty;
+  final VoidCallback onRetry;
+  final VoidCallback onLoadOlder;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final Widget child;
+    if (loading) {
+      child = const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          SizedBox(width: 8),
+          Text(S.loadingHistory),
+        ],
+      );
+    } else if (error != null) {
+      child = Column(
+        children: [
+          Text('${S.historyFailed} $error', textAlign: TextAlign.center),
+          TextButton(onPressed: onRetry, child: const Text(S.retry)),
+        ],
+      );
+    } else if (canLoadOlder) {
+      child = TextButton.icon(onPressed: onLoadOlder, icon: const Icon(Icons.history), label: const Text(S.loadOlder));
+    } else if (empty) {
+      child = Text(S.emptyTimeline, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium);
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(padding: const EdgeInsets.all(12), child: Center(child: child));
+  }
+}
+
+class _PromptBar extends StatelessWidget {
+  const _PromptBar({
+    required this.controller,
+    required this.running,
+    required this.canSend,
+    required this.onSend,
+    required this.onStop,
+  });
+
+  final TextEditingController controller;
+  final bool running;
+  final bool canSend;
+  final VoidCallback onSend;
+  final VoidCallback? onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surfaceContainer,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (running) ...[
+            const LinearProgressIndicator(minHeight: 2),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(child: Text(S.agentWorking, style: theme.textTheme.bodySmall)),
+                  TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: const Text(S.stop)),
+                ],
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: controller,
+                    minLines: 1,
+                    maxLines: 6,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(hintText: S.promptHint, isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  tooltip: S.send,
+                  onPressed: canSend ? onSend : null,
+                  icon: const Icon(Icons.send),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
