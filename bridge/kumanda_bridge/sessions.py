@@ -115,6 +115,13 @@ class SessionManager:
     def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
         return [self._info(r) for r in self.store.list_sessions(limit)]
 
+    def history(self, session_id: str, before_seq: int | None, limit: int) -> tuple[list[dict[str, Any]], bool]:
+        """Stored ``session/update`` params of one session (open or closed), oldest first."""
+        if self.store.get_session(session_id) is None:
+            raise SessionNotFound(session_id)
+        events, has_more = self.store.session_events_page(session_id, before_seq, limit)
+        return [event["params"] for event in events], has_more
+
     def _get(self, session_id: str) -> AgentSession:
         session = self._sessions.get(session_id)
         if session is None:

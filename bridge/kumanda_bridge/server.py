@@ -31,6 +31,8 @@ AUTH_TIMEOUT_SECONDS = 10.0
 FAILED_AUTH_DELAY_SECONDS = 0.5
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_AUTH_TIMEOUT = 4408
+HISTORY_DEFAULT_LIMIT = 200
+HISTORY_MAX_LIMIT = 1000
 TEST_PAGE_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
@@ -68,6 +70,12 @@ def _session_id(params: dict[str, Any]) -> str:
     return session_id
 
 
+def _is_int(value: object, *, minimum: int, maximum: int | None = None) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return False
+    return value >= minimum and (maximum is None or value <= maximum)
+
+
 class ClientConnection:
     """Protocol handling for one WebSocket client."""
 
@@ -83,6 +91,7 @@ class ClientConnection:
             s.M_SESSION_CANCEL: self._session_cancel,
             s.M_SESSION_CLOSE: self._session_close,
             s.M_SESSION_LIST: self._session_list,
+            s.M_SESSION_HISTORY: self._session_history,
             s.M_FOLDERS_LIST: self._folders_list,
         }
 
@@ -285,6 +294,20 @@ class ClientConnection:
 
     async def _session_list(self, params: dict[str, Any]) -> Any:
         return {"sessions": self.bridge.manager.list_sessions()}
+
+    async def _session_history(self, params: dict[str, Any]) -> Any:
+        session_id = _session_id(params)
+        before_seq = params.get("beforeSeq")
+        if before_seq is not None and not _is_int(before_seq, minimum=1):
+            raise s.RpcError(s.INVALID_PARAMS, "beforeSeq must be a positive integer")
+        limit = params.get("limit", HISTORY_DEFAULT_LIMIT)
+        if not _is_int(limit, minimum=1, maximum=HISTORY_MAX_LIMIT):
+            raise s.RpcError(s.INVALID_PARAMS, f"limit must be between 1 and {HISTORY_MAX_LIMIT}")
+        try:
+            events, has_more = self.bridge.manager.history(session_id, before_seq, limit)
+        except SessionNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, "unknown session") from e
+        return {"events": events, "hasMore": has_more}
 
     async def _folders_list(self, params: dict[str, Any]) -> Any:
         try:

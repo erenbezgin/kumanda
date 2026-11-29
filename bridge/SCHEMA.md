@@ -86,6 +86,7 @@ onay istekleri, ardından canlı akış.
 | `session/cancel` | `sessionId` | `{cancelled: bool}` | `-32002` | ACP |
 | `session/close` | `sessionId` | `{}` | `-32002` | uzantı |
 | `session/list` | — | `{sessions: [...]}` (en yeni 50) | — | uzantı |
+| `session/history` | `sessionId`, `beforeSeq?`, `limit?` (1–1000, varsayılan 200) | `{events: [...], hasMore}` | `-32002`, `-32602` | uzantı |
 | `folders/list` | `path?`: mutlak klasör yolu | `{path, parent, folders: [{name, path}], truncated}` | `-32001` | uzantı |
 
 Ayrıntılar:
@@ -105,6 +106,13 @@ Ayrıntılar:
 - **`session/close`**: bekleyen onaylar `deny_and_stop` ile kapanır, çalışan turn
   kesilir, agent süreci **alt süreç ağacıyla birlikte** sonlandırılır (Windows Job
   Object).
+- **`session/history`**: bir oturumun (açık ya da kapalı) kayıtlı olaylarını döner.
+  `events`, `session/update` bildirimlerinin `params` nesneleridir (`sessionId`, `seq`,
+  `ts`, `update`), eskiden yeniye sıralıdır. Her çağrı, `seq < beforeSeq` olanların
+  (`beforeSeq` yoksa hepsinin) en yeni `limit` tanesini döner. Daha eskileri varsa
+  `hasMore` `true` olur; sonraki sayfa için ilk olayın `seq`'i `beforeSeq` olarak
+  verilir. Replay penceresine (bölüm 5) girmeyen eski oturumları göstermek içindir.
+  Bekleyen onaylar burada değil, `initialize`'dan sonra gelir.
 - **`folders/list`**: istemcinin `session/new` için klasör seçtirmesine yarar. `path`
   verilmezse `allowed_roots` klasörlerini döner (`path` ve `parent` `null`, liste boş
   olabilir). `path` bir izinli kökün kendisi ya da içindeyse alt klasörlerini ada göre
@@ -244,7 +252,8 @@ kimliğidir.
 - `initialize.lastSeq` verilirse `seq > lastSeq` olan olaylar gönderilir. Verilmezse
   son olaylar gönderilir. Her iki durumda da en fazla `replay_limit` (varsayılan 200)
   olay gider, eskiden yeniye sıralı. Daha fazlası varsa en yenileri gönderilir ve
-  `replay.truncated` `true` olur.
+  `replay.truncated` `true` olur. Pencereye girmeyen olaylar oturum başına
+  `session/history` ile alınabilir.
 - Ardından **bekleyen tüm onaylar** aynı `id`'lerle yeniden
   `session/request_permission` olarak gönderilir. İstemci `id`'ye göre tekrarı ayıklar.
 - Sıra garantisi: `initialize` cevabı → replay → bekleyen onaylar → canlı akış. Arada
@@ -336,7 +345,7 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 **kumanda'nın farkları:**
 
 - Token `initialize` içinde gelir.
-- Yöntemler: `session/close`, `session/list`, `folders/list`.
+- Yöntemler: `session/close`, `session/list`, `session/history`, `folders/list`.
 - `params.seq`, `params.ts`.
 - Olay türleri: `session_state`, `turn_end`, `permission_requested`,
   `permission_resolved`, `agent_error`.

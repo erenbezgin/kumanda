@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS permissions (
 );
 CREATE INDEX IF NOT EXISTS permissions_by_status ON permissions(status, created_at);
 """
+_MAX_SEQ = 2**63 - 1  # SQLite's largest integer
 
 
 class Store:
@@ -124,6 +125,17 @@ class Store:
             "SELECT seq, payload FROM events WHERE session_id = ? ORDER BY seq", (session_id,)
         ).fetchall()
         return [self._event(r) for r in rows]
+
+    def session_events_page(
+        self, session_id: str, before_seq: int | None, limit: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The session's newest `limit` events with seq < before_seq (no bound if None),
+        oldest first, and whether older events remain."""
+        rows = self._db.execute(
+            "SELECT seq, payload FROM events WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+            (session_id, before_seq if before_seq is not None else _MAX_SEQ, limit + 1),
+        ).fetchall()
+        return [self._event(r) for r in reversed(rows[:limit])], len(rows) > limit
 
     def latest_seq(self) -> int:
         return int(self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0])

@@ -277,6 +277,41 @@ def test_deny_flow_and_incremental_replay(env):
             assert replayed == seen_after
 
 
+def test_session_history_pages_through_one_sessions_stored_events(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        sid = open_session(peer, projects)
+        other = open_session(peer, projects / "app")
+        for request_id, session_id, text in ((1, sid, "one"), (2, other, "elsewhere"), (3, sid, "two")):
+            prompt(peer, request_id, session_id, text)
+            peer.response(request_id)
+        own = [m["params"] for m in peer.updates if m["params"]["sessionId"] == sid]
+
+        peer.rpc(4, "session/history", sessionId=sid)
+        assert peer.response(4)["result"] == {"events": own, "hasMore": False}
+
+        peer.rpc(5, "session/history", sessionId=sid, limit=3)
+        newest = peer.response(5)["result"]
+        assert newest == {"events": own[-3:], "hasMore": True}
+        peer.rpc(6, "session/history", sessionId=sid, beforeSeq=newest["events"][0]["seq"], limit=1000)
+        assert peer.response(6)["result"] == {"events": own[:-3], "hasMore": False}
+
+        # Closed sessions keep their history.
+        peer.rpc(7, "session/close", sessionId=sid)
+        peer.response(7)
+        peer.rpc(8, "session/history", sessionId=sid, limit=1)
+        [last] = peer.response(8)["result"]["events"]
+        assert last["update"] == {"sessionUpdate": "session_state", "state": "closed", "reason": "client"}
+
+        peer.rpc(9, "session/history", sessionId="sess_unknown")
+        assert peer.response(9)["error"]["code"] == s.SESSION_NOT_FOUND
+        for request_id, bad in enumerate(({"limit": 0}, {"limit": 1001}, {"limit": True}, {"beforeSeq": "7"}), 10):
+            peer.rpc(request_id, "session/history", sessionId=sid, **bad)
+            assert peer.response(request_id)["error"]["code"] == s.INVALID_PARAMS
+
+
 def test_pending_approval_survives_reconnect_and_busy_session_is_refused(env):
     make, projects, _ = env
     with make() as client:
