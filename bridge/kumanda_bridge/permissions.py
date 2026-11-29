@@ -1,0 +1,149 @@
+"""Approval requests: persisted, broadcast, answered by any client or by timeout."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from . import schema as s
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+# decided_by values
+BY_CLIENT = "client"
+BY_TIMEOUT = "timeout"
+BY_CANCEL = "cancel"
+BY_SESSION_CLOSED = "session_closed"
+BY_BRIDGE_RESTART = "bridge_restart"
+BY_ABORTED = "aborted"
+
+
+@dataclass(frozen=True)
+class Decision:
+    option_id: str
+    decided_by: str
+    note: str | None = None
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class PermissionBroker:
+    """Turns an agent's "may I?" into a JSON-RPC request every client sees.
+
+    The decision is whichever comes first: a client response, the timeout
+    (auto deny) or the session going away. The SQLite row is the arbiter, so a
+    late second answer is ignored.
+    """
+
+    def __init__(
+        self,
+        store: Store,
+        emit: Callable[[str, dict[str, Any]], Any],
+        broadcast: Callable[[dict[str, Any]], None],
+        timeout_seconds: float,
+    ):
+        self.store = store
+        self._emit = emit
+        self._broadcast = broadcast
+        self.timeout_seconds = timeout_seconds
+        self._waiters: dict[str, asyncio.Future[Decision]] = {}
+
+    async def request(
+        self, session_id: str, tool_call: Mapping[str, Any], extra: Mapping[str, Any] | None = None
+    ) -> Decision:
+        loop = asyncio.get_running_loop()
+        permission_id = f"perm_{uuid.uuid4().hex}"
+        now = datetime.now(timezone.utc)
+        expires_at = _iso(now + timedelta(seconds=self.timeout_seconds))
+        params: dict[str, Any] = {
+            "sessionId": session_id,
+            "permissionId": permission_id,
+            "toolCall": dict(tool_call),
+            "options": [dict(o) for o in s.PERMISSION_OPTIONS],
+            "expiresAt": expires_at,
+            **(extra or {}),
+        }
+        self.store.create_permission(
+            permission_id, session_id, tool_call.get("toolCallId"), params, _iso(now), expires_at
+        )
+        future: asyncio.Future[Decision] = loop.create_future()
+        self._waiters[permission_id] = future
+        self._emit(
+            session_id,
+            {
+                "sessionUpdate": s.PERMISSION_REQUESTED,
+                "permissionId": permission_id,
+                "toolCall": dict(tool_call),
+                "expiresAt": expires_at,
+            },
+        )
+        self._broadcast(s.request(permission_id, s.M_REQUEST_PERMISSION, params))
+        try:
+            done, _ = await asyncio.wait({future}, timeout=self.timeout_seconds)
+            if not done:
+                self.resolve(permission_id, Decision(s.OPTION_DENY, BY_TIMEOUT))
+            return future.result()
+        except asyncio.CancelledError:
+            self.resolve(permission_id, Decision(s.OPTION_DENY_AND_STOP, BY_ABORTED))
+            raise
+        finally:
+            self._waiters.pop(permission_id, None)
+
+    def resolve(self, permission_id: str, decision: Decision) -> bool:
+        record = self.store.get_permission(permission_id)
+        if record is None:
+            return False
+        if not self.store.resolve_permission(
+            permission_id, decision.option_id, decision.decided_by, decision.note, s.utc_now()
+        ):
+            return False
+        future = self._waiters.get(permission_id)
+        if future is not None and not future.done():
+            future.set_result(decision)
+        update: dict[str, Any] = {
+            "sessionUpdate": s.PERMISSION_RESOLVED,
+            "permissionId": permission_id,
+            "toolCallId": record["tool_call_id"],
+            "optionId": decision.option_id,
+            "decidedBy": decision.decided_by,
+        }
+        if decision.note:
+            update["note"] = decision.note
+        self._emit(record["session_id"], update)
+        log.info("permission %s -> %s (%s)", permission_id, decision.option_id, decision.decided_by)
+        return True
+
+    def respond(self, permission_id: str, result: object) -> bool:
+        """Apply a client's JSON-RPC result. Raises ValueError on a malformed outcome."""
+        option_id, note = s.parse_permission_outcome(result)
+        return self.resolve(permission_id, Decision(option_id, BY_CLIENT, note))
+
+    def resolve_session(self, session_id: str, decided_by: str, option_id: str = s.OPTION_DENY_AND_STOP) -> int:
+        count = 0
+        for record in self.store.pending_permissions(session_id):
+            if self.resolve(record["id"], Decision(option_id, decided_by)):
+                count += 1
+        return count
+
+    def resolve_all_stale(self) -> int:
+        """At startup: requests left pending by a previous run can never be answered."""
+        count = 0
+        for record in self.store.pending_permissions():
+            if self.resolve(record["id"], Decision(s.OPTION_DENY_AND_STOP, BY_BRIDGE_RESTART)):
+                count += 1
+        return count
+
+    def pending_requests(self) -> list[dict[str, Any]]:
+        """Live ``session/request_permission`` requests to re-send on reconnect."""
+        return [
+            s.request(r["id"], s.M_REQUEST_PERMISSION, r["request"])
+            for r in self.store.pending_permissions()
+        ]
