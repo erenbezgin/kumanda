@@ -1,7 +1,7 @@
 # kumanda köprüsü (bridge)
 
 Windows'ta çalışan küçük bir servis. Bu bilgisayardaki AI kodlama agent'larını
-(şimdilik **Claude Code**) bir WebSocket üzerinden telefondan yönetmeyi sağlar:
+(**Claude Code**, **Codex**, **Gemini CLI**) bir WebSocket üzerinden telefondan yönetmeyi sağlar:
 oturum açma, prompt gönderme, araç onaylarını (dosya yazma, komut çalıştırma…)
 telefondan verme ya da reddetme.
 
@@ -13,8 +13,13 @@ telefondan verme ya da reddetme.
 - Windows 10/11. Süreç ağacı yönetimi için Windows Job Object kullanılır.
 - **Python 3.11 veya üstü** (3.12 önerilir). Python 3.10.0'daki bir dataclass hatası
   pytest'i çökertiyor. `py -0p` ile kurulu sürümleri görebilirsiniz.
-- **Claude Code CLI** kurulu ve giriş yapılmış olmalı. Bir kez `claude` çalıştırıp giriş
-  yapın. Köprü sizin CLI'ınızı ve hesabınızı kullanır.
+- En az bir agent, kurulu ve giriş yapılmış. Köprü sizin CLI'larınızı ve hesaplarınızı
+  kullanır; hangisinin hazır olduğunu başlarken loglar ve uygulamaya bildirir.
+  - **Claude Code:** bir kez `claude` çalıştırıp giriş yapın.
+  - **Codex:** `codex login` (ya da `OPENAI_API_KEY`). Ayrı kurulum gerekmez; Codex
+    masaüstü uygulamasının gömülü `codex.exe`'si de bulunur.
+  - **Gemini CLI:** `npm i -g @google/gemini-cli` ve köprüyü `GEMINI_API_KEY` ortam
+    değişkeniyle başlatın. Google hesabıyla giriş bu kullanımda artık reddediliyor.
 
 ## Kurulum
 
@@ -47,6 +52,8 @@ allowed_roots = ["C:/Users/ben/projeler"]
 | `claude.cli_path` | boş (otomatik) | `claude.exe` yolu. `.cmd` kabul edilmez. |
 | `claude.setting_sources` | `["user", "project", "local"]` | Yüklenecek Claude ayarları ve CLAUDE.md dosyaları |
 | `claude.permission_mode` | `default` | `default`, `acceptEdits` veya `plan`. `bypassPermissions` bilerek yasak. |
+| `codex.cli_path` | boş (otomatik) | `codex.exe` yolu. Boşsa PATH, npm paketi, masaüstü uygulaması sırasıyla aranır. |
+| `gemini.cli_path` / `gemini.node_path` | boş (otomatik) | `gemini.js` (ya da exe) ve onu çalıştıracak `node.exe` |
 | `permissions.timeout_seconds` | `600` | Cevapsız onay bu sürenin sonunda otomatik reddedilir |
 | `storage.data_dir` | `.data` | Token ve veritabanı klasörü |
 | `storage.replay_limit` | `200` | Yeniden bağlanan istemciye tekrar gönderilecek en fazla olay |
@@ -140,6 +147,20 @@ Telefona açmanın yolları, güvenliden riskliye:
 | `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar. Sahte agent kullanır. |
 | `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
 | `test_proctree.py` | Job Object ile alt süreç ağacının (öksüz kalanlar dahil) sonlandırılması |
+| `test_agents.py` | Agent CLI'larının bulunması (Codex arama sırası, Gemini'nin node ile başlatılması) ve durumları |
+| `test_stdio_rpc.py` | Alt süreç JSON-RPC katmanı: istek/cevap, agent'ın istekleri, süreç ağacının kapanması |
+| `test_acp_adapter.py` | Gemini/ACP adapter'ı, Gemini biçiminde sahte bir ACP agent'ıyla: akış, onaylar, iptal, API anahtarı |
+| `test_codex_adapter.py` | Codex adapter'ı, kaydedilmiş bir oturumdan biçimlenmiş sahte `app-server` ile: komut ve dosya onayları, notun `turn/steer` ile iletilmesi, iptal, hata |
+
+### Gerçek agent'larla duman testi
+
+`scripts/smoke_agents.py` de kendi köprüsünü başlatır ve WebSocket protokolüyle,
+kullanılabilir her agent için bir selamlaşma ve onaylanan bir dosya yazma dener:
+
+```powershell
+.venv\Scripts\python scripts\smoke_agents.py          # hazır olan her agent
+.venv\Scripts\python scripts\smoke_agents.py codex    # yalnızca Codex
+```
 
 ### Uçtan uca test (gerçek Claude ile)
 
@@ -185,6 +206,7 @@ kumanda_bridge/
   __main__.py        komut satırı, başlangıç
   config.py          config.toml, allowed_roots, cli_path bulma
   security.py        token, QR eşleştirme
+  agents.py          agent CLI'larını bulma, durumları (available / not_installed / not_logged_in)
   schema.py          ortak olay şeması (ACP adları), JSON-RPC yardımcıları
   server.py          FastAPI uygulaması, WebSocket protokolü
   hub.py             bağlı istemciler, yayın
@@ -195,10 +217,17 @@ kumanda_bridge/
   adapters/
     claude.py          Claude oturumu (claude-agent-sdk)
     claude_convert.py  SDK mesajı → ortak şema dönüşümü
+    stdio_rpc.py       alt süreçte çalışan JSON-RPC agent'ı (Job Object ile)
+    rpc_session.py     alt süreç agent'larının ortak oturum yaşam döngüsü
+    acp.py, acp_convert.py      Gemini (ACP)
+    codex.py, codex_convert.py  Codex (app-server)
   static/test.html   test sayfası
 scripts/
   e2e_test_page.py   uçtan uca test (gerçek Claude, headless tarayıcı)
+  smoke_agents.py    gerçek agent'larla duman testi (WebSocket)
 ```
 
-Yeni bir agent eklemek için `adapters/` altına bir oturum sınıfı yazın
-(`sessions.AgentSession` arayüzü) ve olaylarını `schema.py`'deki türlere çevirin.
+Yeni bir agent eklemek için: `agents.py`'de CLI'ını bulma ve durum kontrolünü ekleyin,
+`adapters/` altına bir oturum sınıfı yazın (stdio JSON-RPC konuşuyorsa
+`rpc_session.RpcAgentSession`'dan türetin), olaylarını `schema.py`'deki türlere çevirin
+ve `sessions.agent_session_factory`'ye bağlayın.

@@ -58,7 +58,11 @@ Cevap:
 {"jsonrpc": "2.0", "id": 1, "result": {
   "protocolVersion": 1,
   "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": "0.1.0"},
-  "agents": ["claude"],
+  "agents": [
+    {"id": "claude", "title": "Claude Code", "status": "available", "message": "Hazır"},
+    {"id": "codex", "title": "Codex", "status": "available", "message": "Hazır"},
+    {"id": "gemini", "title": "Gemini CLI", "status": "not_logged_in",
+     "message": "GEMINI_API_KEY ayarlanmamış. …"}],
   "sessions": [
     {"sessionId": "sess_3f…", "agent": "claude", "cwd": "C:\\projeler\\app", "state": "idle",
      "createdAt": "2026-11-29T15:17:53.112Z", "closedAt": null, "closeReason": null,
@@ -71,7 +75,19 @@ Cevap:
 }}
 ```
 
-`agents` köprünün başlatabildiği agent'lardır (şimdilik yalnızca `claude`).
+`agents` (**uzantı**) köprünün tanıdığı her agent'ı ve durumunu verir:
+
+| `status` | Anlamı |
+|---|---|
+| `available` | Kurulu ve giriş yapılmış; oturum açılabilir. |
+| `not_installed` | CLI bulunamadı. |
+| `not_logged_in` | CLI var ama giriş/anahtar yok. |
+
+`message` kullanıcıya gösterilecek kısa açıklamadır (Türkçe): ne eksik, nasıl
+düzeltilir. Durum dosya ve ortam değişkenlerine bakılarak bulunur, 30 sn önbellekte
+tutulur. Bu yüzden `available` görünen bir agent yine de başlayamazsa `session/new`
+nedenini `-32004` ile söyler. Agent'lar ve nasıl çalıştırıldıkları için bölüm 10'a
+bakın.
 
 Cevaptan hemen sonra sırasıyla şunlar gelir: kaçırılan olaylar (replay), bekleyen
 onay istekleri, ardından canlı akış.
@@ -96,8 +112,11 @@ Ayrıntılar:
 - **`session/new`**: `cwd` config'teki `allowed_roots` klasörlerinden birinin kendisi
   ya da içinde olmalı. Göreli yol, var olmayan klasör, `..` ile dışarı çıkma, dışarıyı
   gösteren junction/symlink, liste boşken herhangi bir yol: hepsi `-32001` ile
-  reddedilir. `agent` (**uzantı**, isteğe bağlı) `initialize` cevabındaki `agents`
-  listesinden biri olmalıdır, yoksa `-32602`. Verilmezse `claude`.
+  reddedilir. `agent` (**uzantı**, isteğe bağlı): `claude`, `codex` ya da `gemini`;
+  verilmezse `claude`. Bilinmeyen bir ad `-32602`, `available` olmayan bir agent ise
+  durum mesajıyla birlikte `-32004` alır. Aynı klasörde, aynı ya da farklı agent'larla
+  birden fazla oturum aynı anda açık olabilir; köprü bunu engellemez, istemci
+  kullanıcıyı uyarmalıdır (agent'lar aynı dosyaları değiştirebilir).
 - **`session/prompt`**: `prompt` şimdilik yalnızca `{"type": "text", "text": "..."}`
   bloklarından oluşabilir. Bir oturumda aynı anda tek prompt çalışır, ikincisi
   `-32003` alır. ACP'de olduğu gibi cevap turn bittiğinde gelir. İstemci bu arada
@@ -144,13 +163,15 @@ cevabıdır. `id`, isteğin `id`'sidir (`perm_…`).
 | `outcome` | Anlamı |
 |---|---|
 | `{"outcome": "selected", "optionId": "allow"}` | İzin ver. Araç, gösterilen girdiyle çalışır. |
-| `{"outcome": "selected", "optionId": "deny"}` | Reddet. Claude'a mesaj gider ve turn **devam eder**. |
+| `{"outcome": "selected", "optionId": "deny"}` | Reddet. Agent'a bildirilir ve turn **devam eder**. |
 | `{"outcome": "selected", "optionId": "deny_and_stop"}` | Reddet ve turn'ü **durdur**. |
 | `{"outcome": "cancelled"}` | ACP'deki iptal. `deny_and_stop` gibi işlenir. |
 
 - `message` (**uzantı**, isteğe bağlı, en fazla 2000 karakter): yalnızca `deny` ile
-  Claude'a iletilir. `deny_and_stop`'ta CLI kendi durdurma mesajını kullanır. Not yine
-  de `permission_resolved` olayında kayıtlıdır.
+  agent'a iletilir. Claude'da red mesajına eklenir. Codex'in onay cevabında metin alanı
+  olmadığı için not, çalışan turn'e `turn/steer` ile kullanıcı girdisi olarak eklenir.
+  Gemini'ye (ACP'de alan yok) iletilemez. Her durumda `permission_resolved` olayında
+  kayıtlıdır.
 - `result` yerine `error` dönmek `deny` sayılır.
 - İlk geçerli cevap kazanır. Sonraki cevaplar yok sayılır.
 
@@ -352,7 +373,7 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 - `params.seq`, `params.ts`.
 - Olay türleri: `session_state`, `turn_end`, `permission_requested`,
   `permission_resolved`, `agent_error`.
-- Alanlar: `toolName`, `parentToolCallId`, `session/new`'deki `agent`.
+- Alanlar: `toolName`, `parentToolCallId`, `session/new`'deki `agent`, `initialize`'daki `agents` durum listesi.
 - Onay cevabındaki `message`.
 - `deny_and_stop` seçeneği.
 - Prompt cevabındaki `status`.
@@ -360,6 +381,40 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 - Köprü araçları kendi bilgisayarında çalıştırır. Bu yüzden ACP'nin istemci tarafı
   `fs/*` ve `terminal/*` yetenekleri kullanılmaz.
 
-**Yeni agent'lar:** `gemini --acp` ve (adaptörle) Codex/agy zaten ACP konuştuğu için
-adapter'ları büyük ölçüde birebir aktarım olacak. `codex app-server`'ın onay
-istekleri de `session/request_permission`'a eşlenecek (bkz. [FINDINGS.md](../FINDINGS.md)).
+## 10. Agent'lar
+
+| Agent | Nasıl çalışır | Onaylar |
+|---|---|---|
+| `claude` | `claude-agent-sdk` (Python), CLI: `claude.cli_path` ya da npm'in `claude.exe`'si | SDK'nın `can_use_tool` geri çağrısı |
+| `codex` | `codex app-server` (stdio JSON-RPC, v2 API) | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval` (ve v1 `execCommandApproval` / `applyPatchApproval`) |
+| `gemini` | `node gemini.js --acp` (ACP, stdio) | ACP `session/request_permission` |
+
+Her agent süreci bir Windows Job Object'e bağlanır; oturum kapanınca alt süreçleriyle
+birlikte sonlanır (Gemini tek başına ~18 süreçlik bir ağaç açar, cmd.exe sarmalayıcısı
+kullanılmaz).
+
+**Codex.** `codex.cli_path`, yoksa PATH'teki `codex.exe`, npm'in `@openai/codex`
+paketi, Codex masaüstü uygulamasının gömülü `codex.exe`'si (MSIX paket kaydından
+bulunur) sırasıyla aranır. Giriş: `~/.codex/auth.json` ya da `OPENAI_API_KEY`.
+Thread'ler `approvalPolicy: "untrusted"` ve `sandbox: "danger-full-access"` ile
+açılır: Codex bilinen salt-okur komutlar dışında her şey için onay ister ve onay
+telefona gelir. Sandbox kapalıdır, çünkü Windows'ta sandbox'lı modlar komutu `C:\`
+klasöründe çalıştırıyor (göreli yollar proje dışına düşüyor, listeleme `C:\`'yi
+gösteriyor; bkz. FINDINGS.md). Eşleme:
+
+| Codex | Ortak şema |
+|---|---|
+| `agentMessage` öğesi | `agent_message_chunk` (aynı turn'deki ikinci mesaj boş satırla ayrılır) |
+| `reasoning`, `plan` öğesi | `agent_thought_chunk` |
+| `commandExecution` | `tool_call` (`kind: execute`, `toolName: Shell`, PowerShell sarmalayıcısı atılmış komut) |
+| `fileChange` | `tool_call` (`kind: edit`, `toolName: Edit`, değişiklikler `rawInput.changes`) |
+| `mcpToolCall`, `dynamicToolCall`, `webSearch` | `tool_call` |
+| öğe bitişi | `tool_call_update` (`declined` → `failed`) |
+| `turn/completed` | `turn_end` (`interrupted` → `cancelled_by_user`, `failed` → `error`) |
+| `allow` / `deny` / `deny_and_stop` | `accept` / `decline` / `cancel` |
+
+**Gemini.** `gemini.cli_path` (gemini.js ya da exe), yoksa npm'in
+`@google/gemini-cli` paketi. Giriş için `GEMINI_API_KEY` (ya da `GOOGLE_API_KEY`,
+Vertex AI) gerekir: Google hesabıyla giriş bu istemci için artık reddediliyor. ACP
+güncellemeleri olduğu gibi geçer; agent'ın prompt yankısı, plan ve komut listesi
+gösterilmez. `deny_and_stop` → `cancelled` cevabı ve `session/cancel`.
