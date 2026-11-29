@@ -268,8 +268,10 @@ def load_config(path: Path | None = None) -> Config:
     elif not path.exists():
         raise ConfigError(f"config dosyası bulunamadı: {path}")
     try:
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
+        # utf-8-sig: Windows editors (and PowerShell 5.1) often write a BOM.
+        raw = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{path}: UTF-8 olarak okunamadı: {e}") from e
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: TOML okunamadı: {e}") from e
     return parse_config(raw, base_dir=path.parent, source_path=path)

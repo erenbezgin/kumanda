@@ -149,6 +149,12 @@ def test_relative_data_dir_is_based_on_config_dir(tmp_path):
     assert load_config(cfg_file).data_dir == tmp_path / "state"
 
 
+def test_config_with_utf8_bom_loads(tmp_path):
+    cfg_file = tmp_path / "bom.toml"
+    cfg_file.write_bytes(b"\xef\xbb\xbf" + f"allowed_roots = ['{tmp_path}']\n".encode())
+    assert load_config(cfg_file).allowed_roots == (os.path.realpath(tmp_path),)
+
+
 def test_explicit_missing_config_raises(tmp_path):
     with pytest.raises(ConfigError, match="bulunamadı"):
         load_config(tmp_path / "missing.toml")
