@@ -63,3 +63,27 @@ Uçtan uca test (headless Edge ile HTML test sayfası üzerinden, gerçek Claude
 oturum başlatma, izinli kök dışı reddi, Write onayını reddetme (notla), bekleyen onay
 varken sayfa yenileme ve onayın geri gelmesi, onaylama, `deny_and_stop` →
 `cancelled_by_user`, oturum kapatınca süreç ağacının ölmesi.
+
+## AŞAMA 2 — FLUTTER UYGULAMASI v0 (uygulandı, telefonda deneme bekliyor)
+
+Kod ve belgeler: [app/](app/) · kurulum ve USB hata ayıklama: [app/README.md](app/README.md)
+
+- `/app`, paket `io.github.erenbezgin.kumanda`, yalnızca Android, Material 3 koyu tema,
+  Riverpod. Arayüz metinleri tek dosyada: `app/lib/l10n/strings.dart`.
+- Protokol katmanı UI'dan ayrı (`app/lib/protocol/`, saf Dart): token'la `initialize`,
+  kopunca geri çekilmeli yeniden bağlanma, son `seq`'ten devam ve tekrar ayıklama,
+  yeniden bağlanınca bekleyen onayların yeniden senkronu.
+- Ekranlar: eşleştirme (QR / adres+token, token `flutter_secure_storage`'da), oturum
+  listesi (bekleyen onaylar üstte), yeni oturum (agent + `allowed_roots` içinden klasör),
+  oturum (canlı akış, araç kartları, prompt kutusu), onay kartı (Onayla / Reddet + not /
+  Reddet ve durdur, süre sayacı).
+- Köprüye eklenenler (SCHEMA.md'de uzantı olarak, testleriyle): `folders/list`,
+  `session/history`, `session/new`'de isteğe bağlı `agent`. Köprünün uçtan uca test
+  script'i: `bridge/scripts/e2e_test_page.py`.
+- Testler: protokol ayrıştırma ve istemci davranışı için unit, store ve zaman çizelgesi
+  için unit, onay kartı için widget testleri (`flutter test`).
+
+Emülatörde (Pixel 8, `adb reverse`) gerçek Claude ile denendi: elle eşleştirme, klasör
+seçip oturum başlatma, Write onayının gelmesi, onay beklerken uygulamayı ve emülatörü
+yeniden başlatınca onayın geri gelmesi, notla reddetme, onaylama (dosya yazıldı),
+oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmedi.
