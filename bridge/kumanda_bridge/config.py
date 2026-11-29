@@ -1,0 +1,275 @@
+"""Bridge configuration: config.toml loading, allowed_roots checks, CLI discovery."""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # Python 3.10
+    import tomli as tomllib
+
+log = logging.getLogger(__name__)
+
+BRIDGE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = BRIDGE_DIR / "config.toml"
+EXAMPLE_CONFIG_PATH = BRIDGE_DIR / "config.example.toml"
+
+DEFAULT_SETTING_SOURCES = ("user", "project", "local")
+VALID_SETTING_SOURCES = frozenset(DEFAULT_SETTING_SOURCES)
+# bypassPermissions is deliberately not allowed: it would skip every approval.
+VALID_PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan"})
+# The Python SDK refuses to run batch shims on Windows (see FINDINGS.md).
+BATCH_SUFFIXES = (".cmd", ".bat", ".ps1")
+
+
+class ConfigError(ValueError):
+    """Invalid or unusable configuration."""
+
+
+class PathNotAllowed(PermissionError):
+    """A session working directory is invalid or outside allowed_roots."""
+
+
+@dataclass(frozen=True)
+class Config:
+    allowed_roots: tuple[str, ...] = ()
+    host: str = "127.0.0.1"
+    port: int = 8765
+    cli_path: str | None = None
+    setting_sources: tuple[str, ...] = DEFAULT_SETTING_SOURCES
+    permission_mode: str = "default"
+    permission_timeout_seconds: float = 600.0
+    data_dir: Path = BRIDGE_DIR / ".data"
+    replay_limit: int = 200
+    source_path: Path | None = None
+
+
+# --------------------------------------------------------------------------- paths
+
+
+def _expand(path: str) -> str:
+    return os.path.expanduser(os.path.expandvars(path))
+
+
+def normalize_path(path: str | os.PathLike[str]) -> str:
+    """Resolve symlinks/junctions and '..', then normalise case (Windows)."""
+    return os.path.normcase(os.path.realpath(_expand(os.fspath(path))))
+
+
+def is_path_allowed(path: str | os.PathLike[str], roots: Sequence[str]) -> bool:
+    """True if `path` is one of `roots` or inside one. Empty roots allow nothing.
+
+    Compares whole path components (commonpath), never string prefixes, so
+    ``C:/projects-evil`` is not inside ``C:/projects``.
+    """
+    if not roots:
+        return False
+    candidate = normalize_path(path)
+    for root in roots:
+        root_n = normalize_path(root)
+        try:
+            if os.path.commonpath([root_n, candidate]) == root_n:
+                return True
+        except ValueError:  # different drives
+            continue
+    return False
+
+
+def resolve_session_cwd(cwd: object, roots: Sequence[str]) -> str:
+    """Validate a requested session directory and return its real path."""
+    if not roots:
+        raise PathNotAllowed(
+            "allowed_roots boş: config.toml'a en az bir klasör eklenmeden hiçbir oturum açılamaz"
+        )
+    if not isinstance(cwd, str) or not cwd.strip():
+        raise PathNotAllowed("cwd boş olamaz")
+    expanded = _expand(cwd.strip())
+    if not os.path.isabs(expanded):
+        raise PathNotAllowed("cwd mutlak bir yol olmalı")
+    real = os.path.realpath(expanded)
+    if not os.path.isdir(real):
+        raise PathNotAllowed(f"klasör bulunamadı: {cwd}")
+    if not is_path_allowed(real, roots):
+        raise PathNotAllowed(f"klasör izinli kökler (allowed_roots) dışında: {cwd}")
+    return real
+
+
+# ----------------------------------------------------------------------- CLI path
+
+
+def candidate_cli_paths(
+    env: Mapping[str, str] | None = None,
+    home: Path | None = None,
+    is_windows: bool | None = None,
+) -> list[Path]:
+    """Native Claude Code executables to try, in FINDINGS.md order."""
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else home
+    windows = os.name == "nt" if is_windows is None else is_windows
+    paths: list[Path] = []
+    if windows:
+        appdata = env.get("APPDATA")
+        if appdata:
+            paths.append(
+                Path(appdata) / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+            )
+        paths.append(home / ".local" / "bin" / "claude.exe")
+    else:
+        paths.append(home / ".local" / "bin" / "claude")
+        paths.append(home / ".claude" / "local" / "claude")
+    return paths
+
+
+def find_cli_path(
+    configured: str | None,
+    *,
+    env: Mapping[str, str] | None = None,
+    home: Path | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    is_windows: bool | None = None,
+) -> tuple[str | None, str]:
+    """Return ``(path, source)``; source is config, auto, path or sdk (= let the SDK search)."""
+    windows = os.name == "nt" if is_windows is None else is_windows
+    if configured:
+        path = Path(_expand(configured))
+        if windows and path.suffix.lower() in BATCH_SUFFIXES:
+            raise ConfigError(
+                f"claude.cli_path bir {path.suffix} dosyası; SDK bunları Windows'ta çalıştırmaz. "
+                "claude.exe yolunu verin."
+            )
+        if not path.is_file():
+            raise ConfigError(f"claude.cli_path bulunamadı: {configured}")
+        return str(path), "config"
+    for candidate in candidate_cli_paths(env, home, windows):
+        if candidate.is_file():
+            return str(candidate), "auto"
+    found = which("claude.exe" if windows else "claude")
+    if found and Path(found).suffix.lower() not in BATCH_SUFFIXES:
+        return found, "path"
+    return None, "sdk"
+
+
+# ------------------------------------------------------------------------ loading
+
+
+def _table(raw: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    value = raw.get(name, {})
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"[{name}] bir tablo olmalı")
+    return value
+
+
+def _number(table: Mapping[str, Any], key: str, default: float, *, integer: bool) -> Any:
+    value = table.get(key, default)
+    allowed = (int,) if integer else (int, float)
+    if isinstance(value, bool) or not isinstance(value, allowed):
+        raise ConfigError(f"{key} bir {'tam sayı' if integer else 'sayı'} olmalı")
+    return value
+
+
+def _string(table: Mapping[str, Any], key: str, default: str) -> str:
+    value = table.get(key, default)
+    if not isinstance(value, str):
+        raise ConfigError(f"{key} bir metin olmalı")
+    return value
+
+
+def _string_list(table: Mapping[str, Any], key: str, default: Sequence[str]) -> list[str]:
+    value = table.get(key, list(default))
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{key} bir metin listesi olmalı")
+    return value
+
+
+def parse_config(
+    raw: Mapping[str, Any],
+    *,
+    base_dir: Path = BRIDGE_DIR,
+    source_path: Path | None = None,
+) -> Config:
+    roots: list[str] = []
+    for entry in _string_list(raw, "allowed_roots", []):
+        expanded = _expand(entry)
+        if not os.path.isabs(expanded):
+            raise ConfigError(f"allowed_roots mutlak yollardan oluşmalı: {entry!r}")
+        if not os.path.isdir(expanded):
+            log.warning("allowed_roots: klasör yok, yok sayılıyor: %s", entry)
+            continue
+        real = os.path.realpath(expanded)
+        if normalize_path(real) not in {normalize_path(r) for r in roots}:
+            roots.append(real)
+
+    server = _table(raw, "server")
+    host = _string(server, "host", "127.0.0.1").strip()
+    if not host:
+        raise ConfigError("server.host boş olamaz")
+    port = _number(server, "port", 8765, integer=True)
+    if not 1 <= port <= 65535:
+        raise ConfigError("server.port 1-65535 arasında olmalı")
+
+    claude = _table(raw, "claude")
+    cli_path = _string(claude, "cli_path", "").strip() or None
+    setting_sources = _string_list(claude, "setting_sources", DEFAULT_SETTING_SOURCES)
+    bad = [s for s in setting_sources if s not in VALID_SETTING_SOURCES]
+    if bad:
+        raise ConfigError(f"claude.setting_sources geçersiz: {bad} (geçerli: user, project, local)")
+    permission_mode = _string(claude, "permission_mode", "default")
+    if permission_mode not in VALID_PERMISSION_MODES:
+        raise ConfigError(
+            f"claude.permission_mode geçersiz: {permission_mode!r} "
+            f"(geçerli: {', '.join(sorted(VALID_PERMISSION_MODES))})"
+        )
+
+    permissions = _table(raw, "permissions")
+    timeout = float(_number(permissions, "timeout_seconds", 600, integer=False))
+    if timeout <= 0:
+        raise ConfigError("permissions.timeout_seconds sıfırdan büyük olmalı")
+
+    storage = _table(raw, "storage")
+    data_dir = Path(_expand(_string(storage, "data_dir", ".data")))
+    if not data_dir.is_absolute():
+        data_dir = base_dir / data_dir
+    replay_limit = _number(storage, "replay_limit", 200, integer=True)
+    if replay_limit < 0:
+        raise ConfigError("storage.replay_limit negatif olamaz")
+
+    return Config(
+        allowed_roots=tuple(roots),
+        host=host,
+        port=port,
+        cli_path=cli_path,
+        setting_sources=tuple(setting_sources),
+        permission_mode=permission_mode,
+        permission_timeout_seconds=timeout,
+        data_dir=data_dir,
+        replay_limit=replay_limit,
+        source_path=source_path,
+    )
+
+
+def load_config(path: Path | None = None) -> Config:
+    """Load config.toml. The default file is created from the example on first run."""
+    if path is None:
+        path = DEFAULT_CONFIG_PATH
+        if not path.exists():
+            shutil.copyfile(EXAMPLE_CONFIG_PATH, path)
+            log.warning(
+                "%s oluşturuldu. allowed_roots boş: oturum açabilmek için bu dosyaya klasör ekleyin.",
+                path,
+            )
+    elif not path.exists():
+        raise ConfigError(f"config dosyası bulunamadı: {path}")
+    try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: TOML okunamadı: {e}") from e
+    return parse_config(raw, base_dir=path.parent, source_path=path)

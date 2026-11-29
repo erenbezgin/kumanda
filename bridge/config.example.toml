@@ -1,0 +1,41 @@
+# kumanda köprüsü ayarları.
+#
+# İlk çalıştırmada bu dosya config.toml olarak kopyalanır. config.toml kişisel
+# yollar içerdiği için git'e girmez; ayarlarınızı orada yapın.
+
+# Oturumların açılabileceği klasörler. Bir oturum yalnızca bu klasörlerin
+# kendisinde veya alt klasörlerinde başlatılabilir.
+# Liste BOŞSA HİÇBİR OTURUM AÇILAMAZ.
+# Windows yollarında / kullanın ya da tek tırnak ('C:\Users\...') kullanın:
+#   allowed_roots = ["C:/Users/ben/projeler", 'D:\kod']
+allowed_roots = []
+
+[server]
+# Varsayılan: yalnızca bu bilgisayardan erişim. Telefondan erişmek için LAN veya
+# Tailscale IP'si verin; o zaman tek koruma token'dır, yalnızca güvendiğiniz
+# ağlarda yapın.
+host = "127.0.0.1"
+port = 8765
+
+[claude]
+# Claude Code CLI'ının (claude.exe) yolu. Boş bırakılırsa sırayla aranır:
+#   1) %APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe
+#   2) ~\.local\bin\claude.exe
+#   3) PATH'teki claude.exe
+# npm'in claude.cmd shim'i SDK tarafından reddedilir; .exe yolu verin.
+cli_path = ""
+# Yüklenecek Claude ayarları (CLAUDE.md, settings.json): "user", "project", "local".
+setting_sources = ["user", "project", "local"]
+# "default" (önerilen): CLI'ın soracağı her araç izni telefona gelir.
+# "acceptEdits": dosya düzenlemeleri sorulmadan onaylanır. "plan": salt-okur.
+permission_mode = "default"
+
+[permissions]
+# Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).
+timeout_seconds = 600
+
+[storage]
+# Token ve SQLite veritabanı bu klasörde tutulur (bu dosyanın klasörüne göre).
+data_dir = ".data"
+# İstemci yeniden bağlanınca en fazla bu kadar son olay tekrar gönderilir.
+replay_limit = 200
