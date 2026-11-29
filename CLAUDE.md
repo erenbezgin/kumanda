@@ -6,6 +6,8 @@
   (bir dosya/özellik/düzeltme = bir commit). Asla büyük toplu commit atma.
 - Conventional Commits kullan, mesajlar İngilizce:
   feat:, fix:, docs:, refactor:, test:, chore:
+- Commit mesajlarına ve PR açıklamalarına Co-Authored-By veya
+  'Generated with Claude Code' satırı EKLEME.
 - Commit'ten önce `git status` ve `git diff --staged` ile kontrol et.
 - ASLA commit'leme: token, API key, .env, *.db, __pycache__, build/,
   .dart_tool/, kişisel yollar. Şüphelendiğin dosyayı bana sor.
