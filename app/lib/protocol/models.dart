@@ -1,0 +1,615 @@
+/// Typed views of the bridge protocol objects (bridge/SCHEMA.md §2-§4).
+///
+/// Names follow ACP like the bridge does. Parsing is strict for identifiers
+/// the app cannot work without and lenient for everything else.
+library;
+
+import 'json.dart';
+
+// ------------------------------------------------------------------ sessions
+
+enum SessionState {
+  starting,
+  idle,
+  running,
+  closed,
+  unknown;
+
+  static SessionState parse(Object? value) => switch (value) {
+    'starting' => starting,
+    'idle' => idle,
+    'running' => running,
+    'closed' => closed,
+    _ => unknown,
+  };
+}
+
+class SessionInfo {
+  const SessionInfo({
+    required this.sessionId,
+    required this.agent,
+    required this.cwd,
+    required this.state,
+    this.createdAt,
+    this.closedAt,
+    this.closeReason,
+    this.agentSessionId,
+  });
+
+  factory SessionInfo.fromJson(Json json) => SessionInfo(
+    sessionId: reqString(json, 'sessionId'),
+    agent: optString(json, 'agent') ?? 'claude',
+    cwd: optString(json, 'cwd') ?? '',
+    state: SessionState.parse(json['state']),
+    createdAt: optTime(json, 'createdAt'),
+    closedAt: optTime(json, 'closedAt'),
+    closeReason: optString(json, 'closeReason'),
+    agentSessionId: optString(json, 'agentSessionId'),
+  );
+
+  final String sessionId;
+  final String agent;
+  final String cwd;
+  final SessionState state;
+  final DateTime? createdAt;
+  final DateTime? closedAt;
+  final String? closeReason;
+  final String? agentSessionId;
+
+  bool get isOpen => state != SessionState.closed;
+
+  SessionInfo copyWith({
+    String? agent,
+    String? cwd,
+    SessionState? state,
+    DateTime? closedAt,
+    String? closeReason,
+  }) => SessionInfo(
+    sessionId: sessionId,
+    agent: agent ?? this.agent,
+    cwd: cwd ?? this.cwd,
+    state: state ?? this.state,
+    createdAt: createdAt,
+    closedAt: closedAt ?? this.closedAt,
+    closeReason: closeReason ?? this.closeReason,
+    agentSessionId: agentSessionId,
+  );
+}
+
+// ---------------------------------------------------------------- initialize
+
+class InitializeResult {
+  const InitializeResult({
+    required this.protocolVersion,
+    required this.bridgeName,
+    required this.bridgeVersion,
+    required this.agents,
+    required this.sessions,
+    required this.latestSeq,
+    required this.replayCount,
+    required this.replayTruncated,
+    required this.pendingPermissions,
+    required this.permissionTimeout,
+  });
+
+  factory InitializeResult.fromJson(Json json) {
+    final agentInfo = optJson(json, 'agentInfo') ?? const {};
+    final replay = optJson(json, 'replay') ?? const {};
+    return InitializeResult(
+      protocolVersion: optInt(json, 'protocolVersion') ?? 1,
+      bridgeName: optString(agentInfo, 'name') ?? 'kumanda-bridge',
+      bridgeVersion: optString(agentInfo, 'version') ?? '',
+      agents: [for (final agent in optList(json, 'agents')) if (agent is String) agent],
+      sessions: [
+        for (final session in optList(json, 'sessions')) SessionInfo.fromJson(asJson(session, 'session')),
+      ],
+      latestSeq: optInt(json, 'latestSeq') ?? 0,
+      replayCount: optInt(replay, 'count') ?? 0,
+      replayTruncated: optBool(replay, 'truncated') ?? false,
+      pendingPermissions: optInt(json, 'pendingPermissions') ?? 0,
+      permissionTimeout: Duration(
+        milliseconds: ((optNum(json, 'permissionTimeoutSeconds') ?? 600) * 1000).round(),
+      ),
+    );
+  }
+
+  final int protocolVersion;
+  final String bridgeName;
+  final String bridgeVersion;
+  final List<String> agents;
+  final List<SessionInfo> sessions;
+  final int latestSeq;
+
+  /// How many `session/update` frames follow this result as replay.
+  final int replayCount;
+  final bool replayTruncated;
+
+  /// How many `session/request_permission` frames follow the replay as re-sends.
+  final int pendingPermissions;
+  final Duration permissionTimeout;
+}
+
+// ---------------------------------------------------------------- tool calls
+
+/// ACP ToolKind.
+enum ToolKind {
+  read,
+  edit,
+  search,
+  execute,
+  fetch,
+  think,
+  switchMode,
+  other;
+
+  static ToolKind parse(Object? value) => switch (value) {
+    'read' => read,
+    'edit' => edit,
+    'search' => search,
+    'execute' => execute,
+    'fetch' => fetch,
+    'think' => think,
+    'switch_mode' => switchMode,
+    _ => other,
+  };
+}
+
+/// ACP ToolCallStatus.
+enum ToolCallStatus {
+  pending,
+  inProgress,
+  completed,
+  failed;
+
+  static ToolCallStatus parse(Object? value) => switch (value) {
+    'in_progress' => inProgress,
+    'completed' => completed,
+    'failed' => failed,
+    _ => pending,
+  };
+}
+
+/// An ACP ToolCall: the `tool_call` update, and `toolCall` of an approval request.
+class ToolCall {
+  const ToolCall({
+    required this.toolCallId,
+    required this.title,
+    required this.kind,
+    required this.status,
+    this.rawInput = const {},
+    this.locations = const [],
+    this.toolName,
+    this.parentToolCallId,
+  });
+
+  factory ToolCall.fromJson(Json json) => ToolCall(
+    toolCallId: reqString(json, 'toolCallId'),
+    title: optString(json, 'title') ?? optString(json, 'toolName') ?? '',
+    kind: ToolKind.parse(json['kind']),
+    status: ToolCallStatus.parse(json['status']),
+    rawInput: optJson(json, 'rawInput') ?? const {},
+    locations: [
+      for (final location in optList(json, 'locations'))
+        if (location is Json && location['path'] is String) location['path']! as String,
+    ],
+    toolName: optString(json, 'toolName'),
+    parentToolCallId: optString(json, 'parentToolCallId'),
+  );
+
+  final String toolCallId;
+  final String title;
+  final ToolKind kind;
+  final ToolCallStatus status;
+  final Json rawInput;
+  final List<String> locations;
+  final String? toolName;
+  final String? parentToolCallId;
+
+  /// The tool's name when known (`Write`), otherwise its title.
+  String get name => toolName ?? title;
+}
+
+// ------------------------------------------------------------ session/update
+
+/// The params of one `session/update` notification.
+class SessionNotification {
+  const SessionNotification({
+    required this.sessionId,
+    required this.seq,
+    required this.ts,
+    required this.update,
+  });
+
+  factory SessionNotification.fromJson(Json json) => SessionNotification(
+    sessionId: reqString(json, 'sessionId'),
+    seq: reqInt(json, 'seq'),
+    ts: optTime(json, 'ts') ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    update: SessionUpdate.fromJson(asJson(json['update'], 'update')),
+  );
+
+  final String sessionId;
+  final int seq;
+  final DateTime ts;
+  final SessionUpdate update;
+}
+
+/// `params.update` of a `session/update`, one subclass per `sessionUpdate` value.
+sealed class SessionUpdate {
+  const SessionUpdate();
+
+  factory SessionUpdate.fromJson(Json json) {
+    final kind = reqString(json, 'sessionUpdate');
+    return switch (kind) {
+      'user_message_chunk' => UserMessageChunk(_contentText(json)),
+      'agent_message_chunk' => AgentMessageChunk(_contentText(json)),
+      'agent_thought_chunk' => AgentThoughtChunk(_contentText(json)),
+      'tool_call' => ToolCallStarted(ToolCall.fromJson(json)),
+      'tool_call_update' => ToolCallProgress.fromJson(json),
+      'session_state' => SessionStateChanged.fromJson(json),
+      'turn_end' => TurnEnded.fromJson(json),
+      'permission_requested' => PermissionRequested.fromJson(json),
+      'permission_resolved' => PermissionResolved.fromJson(json),
+      'agent_error' => AgentError(optString(json, 'message') ?? ''),
+      _ => UnknownUpdate(kind, json),
+    };
+  }
+}
+
+/// Text of an ACP ContentBlock; other block types become a short placeholder.
+String _contentText(Json json) {
+  final content = optJson(json, 'content');
+  if (content == null) return '';
+  final type = optString(content, 'type');
+  return type == 'text' ? optString(content, 'text') ?? '' : '[${type ?? 'content'}]';
+}
+
+final class UserMessageChunk extends SessionUpdate {
+  const UserMessageChunk(this.text);
+  final String text;
+}
+
+final class AgentMessageChunk extends SessionUpdate {
+  const AgentMessageChunk(this.text);
+  final String text;
+}
+
+final class AgentThoughtChunk extends SessionUpdate {
+  const AgentThoughtChunk(this.text);
+  final String text;
+}
+
+final class ToolCallStarted extends SessionUpdate {
+  const ToolCallStarted(this.toolCall);
+  final ToolCall toolCall;
+}
+
+/// ACP `tool_call_update`: new status and output of an earlier tool call.
+final class ToolCallProgress extends SessionUpdate {
+  const ToolCallProgress({
+    required this.toolCallId,
+    this.status,
+    this.output,
+    this.title,
+    this.rawInput,
+    this.parentToolCallId,
+  });
+
+  factory ToolCallProgress.fromJson(Json json) {
+    // ACP ToolCallContent: [{"type": "content", "content": {"type": "text", "text": "..."}}]
+    final texts = <String>[];
+    for (final item in optList(json, 'content')) {
+      final block = item is Json ? optJson(item, 'content') : null;
+      final text = block == null ? null : optString(block, 'text');
+      if (text != null) texts.add(text);
+    }
+    return ToolCallProgress(
+      toolCallId: reqString(json, 'toolCallId'),
+      status: json.containsKey('status') ? ToolCallStatus.parse(json['status']) : null,
+      output: texts.isEmpty ? null : texts.join('\n'),
+      title: optString(json, 'title'),
+      rawInput: optJson(json, 'rawInput'),
+      parentToolCallId: optString(json, 'parentToolCallId'),
+    );
+  }
+
+  final String toolCallId;
+  final ToolCallStatus? status;
+  final String? output;
+  final String? title;
+  final Json? rawInput;
+  final String? parentToolCallId;
+}
+
+final class SessionStateChanged extends SessionUpdate {
+  const SessionStateChanged({required this.state, this.reason, this.message, this.agent, this.cwd});
+
+  factory SessionStateChanged.fromJson(Json json) => SessionStateChanged(
+    state: SessionState.parse(json['state']),
+    reason: optString(json, 'reason'),
+    message: optString(json, 'message'),
+    agent: optString(json, 'agent'),
+    cwd: optString(json, 'cwd'),
+  );
+
+  final SessionState state;
+
+  /// Why a session closed: client, agent_exited, bridge_shutdown, bridge_restart, start_failed.
+  final String? reason;
+  final String? message;
+  final String? agent;
+  final String? cwd;
+}
+
+/// `turn_end.status` and the `status` of a `session/prompt` result.
+enum TurnStatus {
+  completed,
+  cancelledByUser,
+  error,
+  unknown;
+
+  static TurnStatus parse(Object? value) => switch (value) {
+    'completed' => completed,
+    'cancelled_by_user' => cancelledByUser,
+    'error' => error,
+    _ => unknown,
+  };
+}
+
+final class TurnEnded extends SessionUpdate {
+  const TurnEnded({
+    required this.status,
+    required this.isError,
+    this.stopReason,
+    this.subtype,
+    this.terminalReason,
+    this.durationMs,
+    this.numTurns,
+    this.costUsd,
+    this.errorMessage,
+  });
+
+  factory TurnEnded.fromJson(Json json) {
+    final status = TurnStatus.parse(json['status']);
+    return TurnEnded(
+      status: status,
+      isError: optBool(json, 'isError') ?? status == TurnStatus.error,
+      stopReason: optString(json, 'stopReason'),
+      subtype: optString(json, 'subtype'),
+      terminalReason: optString(json, 'terminalReason'),
+      durationMs: optInt(json, 'durationMs'),
+      numTurns: optInt(json, 'numTurns'),
+      costUsd: optNum(json, 'costUsd')?.toDouble(),
+      errorMessage: optString(json, 'errorMessage'),
+    );
+  }
+
+  final TurnStatus status;
+  final bool isError;
+
+  /// ACP StopReason: end_turn, max_tokens, max_turn_requests, refusal, cancelled.
+  final String? stopReason;
+  final String? subtype;
+  final String? terminalReason;
+  final int? durationMs;
+  final int? numTurns;
+  final double? costUsd;
+  final String? errorMessage;
+}
+
+final class PermissionRequested extends SessionUpdate {
+  const PermissionRequested({required this.permissionId, required this.toolCall, this.expiresAt});
+
+  factory PermissionRequested.fromJson(Json json) => PermissionRequested(
+    permissionId: reqString(json, 'permissionId'),
+    toolCall: ToolCall.fromJson(asJson(json['toolCall'], 'toolCall')),
+    expiresAt: optTime(json, 'expiresAt'),
+  );
+
+  final String permissionId;
+  final ToolCall toolCall;
+  final DateTime? expiresAt;
+}
+
+final class PermissionResolved extends SessionUpdate {
+  const PermissionResolved({
+    required this.permissionId,
+    required this.optionId,
+    required this.decidedBy,
+    this.toolCallId,
+    this.note,
+  });
+
+  factory PermissionResolved.fromJson(Json json) => PermissionResolved(
+    permissionId: reqString(json, 'permissionId'),
+    optionId: optString(json, 'optionId') ?? '',
+    decidedBy: optString(json, 'decidedBy') ?? '',
+    toolCallId: optString(json, 'toolCallId'),
+    note: optString(json, 'note'),
+  );
+
+  final String permissionId;
+
+  /// allow, deny or deny_and_stop.
+  final String optionId;
+
+  /// client, timeout, cancel, session_closed, bridge_restart, aborted.
+  final String decidedBy;
+  final String? toolCallId;
+  final String? note;
+
+  PermissionDecision? get decision => PermissionDecision.fromOptionId(optionId);
+}
+
+final class AgentError extends SessionUpdate {
+  const AgentError(this.message);
+  final String message;
+}
+
+/// A `sessionUpdate` this app version does not know; kept so nothing is lost.
+final class UnknownUpdate extends SessionUpdate {
+  const UnknownUpdate(this.kind, this.json);
+  final String kind;
+  final Json json;
+}
+
+// ------------------------------------------------------------------- approvals
+
+/// The three answers the bridge offers (`options[].optionId`).
+enum PermissionDecision {
+  allow('allow'),
+  deny('deny'),
+  denyAndStop('deny_and_stop');
+
+  const PermissionDecision(this.optionId);
+
+  final String optionId;
+
+  static PermissionDecision? fromOptionId(String optionId) {
+    for (final decision in values) {
+      if (decision.optionId == optionId) return decision;
+    }
+    return null;
+  }
+}
+
+/// The result of our answer to `session/request_permission` (SCHEMA.md §3).
+///
+/// The note reaches Claude only with [PermissionDecision.deny]; the bridge
+/// records it in `permission_resolved` either way.
+Json permissionAnswer(PermissionDecision decision, {String? note}) {
+  final trimmed = note?.trim();
+  return {
+    'outcome': {'outcome': 'selected', 'optionId': decision.optionId},
+    if (trimmed != null && trimmed.isNotEmpty) 'message': trimmed,
+  };
+}
+
+class PermissionOption {
+  const PermissionOption({required this.optionId, required this.name, required this.kind});
+
+  factory PermissionOption.fromJson(Json json) => PermissionOption(
+    optionId: reqString(json, 'optionId'),
+    name: optString(json, 'name') ?? '',
+    kind: optString(json, 'kind') ?? '',
+  );
+
+  final String optionId;
+  final String name;
+  final String kind;
+}
+
+/// A `session/request_permission` request from the bridge.
+class PermissionRequest {
+  const PermissionRequest({
+    required this.rpcId,
+    required this.sessionId,
+    required this.permissionId,
+    required this.toolCall,
+    this.options = const [],
+    this.expiresAt,
+    this.displayName,
+    this.description,
+    this.blockedPath,
+    this.decisionReason,
+    this.agentId,
+  });
+
+  factory PermissionRequest.fromRpc(Object rpcId, Json params) => PermissionRequest(
+    rpcId: rpcId,
+    sessionId: reqString(params, 'sessionId'),
+    permissionId: optString(params, 'permissionId') ?? '$rpcId',
+    toolCall: ToolCall.fromJson(asJson(params['toolCall'], 'toolCall')),
+    options: [
+      for (final option in optList(params, 'options'))
+        if (option is Json && option['optionId'] is String) PermissionOption.fromJson(option),
+    ],
+    expiresAt: optTime(params, 'expiresAt'),
+    displayName: optString(params, 'displayName'),
+    description: optString(params, 'description'),
+    blockedPath: optString(params, 'blockedPath'),
+    decisionReason: optString(params, 'decisionReason'),
+    agentId: optString(params, 'agentId'),
+  );
+
+  /// The JSON-RPC id to answer with (the same string as [permissionId]).
+  final Object rpcId;
+  final String sessionId;
+  final String permissionId;
+  final ToolCall toolCall;
+  final List<PermissionOption> options;
+  final DateTime? expiresAt;
+  final String? displayName;
+  final String? description;
+  final String? blockedPath;
+  final String? decisionReason;
+  final String? agentId;
+
+  /// What to call the tool in the UI: `Write`, `Bash`, ...
+  String get toolLabel => displayName ?? toolCall.name;
+}
+
+// ---------------------------------------------------------- method results
+
+class NewSessionResult {
+  const NewSessionResult({required this.sessionId, required this.cwd});
+
+  factory NewSessionResult.fromJson(Json json) =>
+      NewSessionResult(sessionId: reqString(json, 'sessionId'), cwd: optString(json, 'cwd') ?? '');
+
+  final String sessionId;
+  final String cwd;
+}
+
+class PromptResult {
+  const PromptResult({required this.status, this.stopReason});
+
+  factory PromptResult.fromJson(Json json) =>
+      PromptResult(status: TurnStatus.parse(json['status']), stopReason: optString(json, 'stopReason'));
+
+  final TurnStatus status;
+  final String? stopReason;
+}
+
+class FolderEntry {
+  const FolderEntry({required this.name, required this.path});
+
+  factory FolderEntry.fromJson(Json json) =>
+      FolderEntry(name: optString(json, 'name') ?? '', path: reqString(json, 'path'));
+
+  final String name;
+  final String path;
+}
+
+/// `folders/list` result: the allowed roots ([path] null) or one folder's subfolders.
+class FolderListing {
+  const FolderListing({required this.folders, this.path, this.parent, this.truncated = false});
+
+  factory FolderListing.fromJson(Json json) => FolderListing(
+    path: optString(json, 'path'),
+    parent: optString(json, 'parent'),
+    folders: [for (final folder in optList(json, 'folders')) FolderEntry.fromJson(asJson(folder, 'folder'))],
+    truncated: optBool(json, 'truncated') ?? false,
+  );
+
+  final String? path;
+  final String? parent;
+  final List<FolderEntry> folders;
+  final bool truncated;
+
+  bool get isRootList => path == null;
+}
+
+/// `session/history` result.
+class SessionHistoryPage {
+  const SessionHistoryPage({required this.events, required this.hasMore});
+
+  factory SessionHistoryPage.fromJson(Json json) => SessionHistoryPage(
+    events: [
+      for (final event in optList(json, 'events')) SessionNotification.fromJson(asJson(event, 'event')),
+    ],
+    hasMore: optBool(json, 'hasMore') ?? false,
+  );
+
+  final List<SessionNotification> events;
+  final bool hasMore;
+}
