@@ -133,6 +133,42 @@ turu, mesaj parçası, araç çağrısı, izin isteği / cevabı, bitiş). Böyl
 - Gemini / agy adapter'ı: ACP JSON-RPC → ortak şema (neredeyse birebir),
 - Codex adapter'ı: app-server JSON-RPC → ortak şema.
 
+## 4. AŞAMA 3 güncellemesi (2026-11-29, test edildi)
+
+**Codex (`codex app-server`, masaüstü uygulamasının gömülü exe'si, codex-cli 0.171.0-alpha.13):**
+- Konum: `C:\Program Files\WindowsApps\OpenAI.Codex_<sürüm>_x64__…ppesources\codex.exe`.
+  WindowsApps klasörü listelenemiyor; yol, kullanıcının MSIX paket kaydındaki
+  `PackageRootFolder` değerinden bulunuyor (`HKCU\Software\Classes\Local Settings\…\AppModel\Repository\Packages`).
+  Exe doğrudan çalıştırılabiliyor. Yanında `rg.exe` ve sandbox yardımcıları var.
+- v2 protokolü: `initialize` → `initialized` bildirimi → `account/read` → `thread/start`
+  (`cwd`, `approvalPolicy`, `sandbox`) → `turn/start` → `item/*` ve `turn/completed`.
+  Onaylar sunucunun istekleri: `item/commandExecution/requestApproval`,
+  `item/fileChange/requestApproval`, `item/permissions/requestApproval`; kararlar
+  `accept` / `decline` / `cancel`.
+- Windows'ta Codex dosya yazmak için çoğunlukla `apply_patch` değil PowerShell
+  `Set-Content` kullanıyor; onay komut onayı olarak geliyor.
+- **Sandbox sorunu doğrulandı (#34958):** `read-only` ve `workspace-write` modlarında
+  komutlar `C:\` klasöründe çalışıyor. Onaylanan `Set-Content 'hello.txt'` `C:\hello.txt`'ye
+  yazmaya çalışıp "erişim reddedildi" ile düşüyor; `Get-ChildItem` proje yerine `C:\`'yi
+  listeliyor. `workspace-write`'ta Codex ikinci denemede mutlak yolla yazabiliyor ama
+  okumalar yanlış klasörde kalıyor. `danger-full-access` + `approvalPolicy: untrusted`
+  ile komutlar doğru klasörde çalışıyor ve listeleme dahil hemen her komut onaya geliyor.
+  Köprü bu ikiliyi kullanıyor; kapı telefondaki onay.
+- Onay cevabında metin alanı yok; red notu `turn/steer` ile çalışan turn'e eklenebiliyor.
+- Aynı turn'de birden fazla `agentMessage` gelebiliyor (önce açıklama, sonra son cevap).
+
+**Gemini CLI 0.70.0:**
+- `gemini --acp` + `initialize` giriş istemiyor; `session/new` auth yoksa `-32000`
+  ("Gemini API key is missing or not configured.") dönüyor.
+- `~/.gemini/oauth_creds.json` olsa bile `authenticate {methodId: "oauth-personal"}`
+  reddediliyor: "This client is no longer supported for Gemini Code Assist for
+  individuals. … migrate to the Antigravity suite". Yani bu kullanımda Gemini yalnızca
+  `GEMINI_API_KEY` / `GOOGLE_API_KEY` / Vertex AI ile çalışıyor.
+- `node gemini.js --acp` tek başına ~18 süreçlik bir ağaç açıyor. Job Object ile
+  kapatınca hepsi sonlanıyor (cmd.exe sarmalayıcısı kullanılmadan).
+- Bu makinede `~/.gemini/bin/agy.exe` (Antigravity CLI) de artık kurulu; ileride ayrı
+  bir adapter olarak değerlendirilebilir.
+
 ## Kaynaklar
 
 - Claude Agent SDK troubleshooting: https://code.claude.com/docs/en/agent-sdk/troubleshooting
