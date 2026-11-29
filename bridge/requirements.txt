@@ -1,0 +1,13 @@
+# Runtime dependencies for the kumanda bridge.
+#
+# claude-agent-sdk is installed from its small sdist (~0.4 MB) instead of the
+# ~170 MB platform wheel that bundles its own claude.exe. The bridge uses the
+# user's installed Claude Code CLI via cli_path instead (see FINDINGS.md).
+--no-binary claude-agent-sdk
+claude-agent-sdk==0.2.189
+
+fastapi==0.162.5
+uvicorn==0.54.0
+websockets==16.1.1
+qrcode==8.2
+tomli==2.5.0; python_version < "3.11"
