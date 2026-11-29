@@ -67,6 +67,14 @@ void main() {
       expect(pairing.token, token);
     });
 
+    test('the address can be checked on its own', () {
+      expect(Pairing.checkAddress('127.0.0.1:8765'), (valid: true, hasToken: false));
+      expect(Pairing.checkAddress('http://127.0.0.1:8765/#token=$token'), (valid: true, hasToken: true));
+      expect(Pairing.checkAddress('127.0.0.1:0'), (valid: false, hasToken: false));
+      expect(Pairing.checkAddress('ftp://x'), (valid: false, hasToken: false));
+      expect(Pairing.checkAddress(''), (valid: false, hasToken: false));
+    });
+
     test('rejects a bad address or token', () {
       expect(() => Pairing.fromAddress('', token), throwsFormatException);
       expect(() => Pairing.fromAddress('127.0.0.1:8765', ''), throwsFormatException);

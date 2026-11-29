@@ -27,6 +27,23 @@ class Pairing {
   /// `http://host:port/` or `ws://host:port/ws`. A full pairing URL pasted into
   /// the address also works; then [token] may be empty.
   factory Pairing.fromAddress(String address, String token) {
+    final uri = _addressUri(address);
+    final typed = token.trim();
+    return Pairing._checked(uri, typed.isNotEmpty ? typed : _tokenFromFragment(uri.fragment) ?? '');
+  }
+
+  /// Whether [address] alone is usable, and whether it carries its own token.
+  static ({bool valid, bool hasToken}) checkAddress(String address) {
+    try {
+      final uri = _addressUri(address);
+      final port = uri.hasPort ? uri.port : defaultPort;
+      return (valid: port >= 1 && port <= 65535, hasToken: _tokenFromFragment(uri.fragment) != null);
+    } on FormatException {
+      return (valid: false, hasToken: false);
+    }
+  }
+
+  static Uri _addressUri(String address) {
     var text = address.trim();
     if (text.isEmpty) throw const FormatException('empty address');
     if (!text.contains('://')) text = 'http://$text';
@@ -34,8 +51,7 @@ class Pairing {
     if (uri == null || !_schemes.contains(uri.scheme) || uri.host.isEmpty) {
       throw const FormatException('invalid address');
     }
-    final typed = token.trim();
-    return Pairing._checked(uri, typed.isNotEmpty ? typed : _tokenFromFragment(uri.fragment) ?? '');
+    return uri;
   }
 
   factory Pairing._checked(Uri uri, String token) {
