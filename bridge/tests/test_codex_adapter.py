@@ -85,7 +85,9 @@ def test_command_approval_maps_both_ways(codex, option, decision, written, reply
     answers = [m for m in sent() if m.get("id") == 0 and "result" in m]
     assert answers == [{"jsonrpc": "2.0", "id": 0, "result": {"decision": decision}}]
     assert (project / "hello.txt").exists() is written
-    assert harness.of_kind("agent_message_chunk")[-1]["content"]["text"] == reply
+    texts = [u["content"]["text"] for u in harness.of_kind("agent_message_chunk")]
+    # A second message in the same turn starts on a new paragraph.
+    assert texts == (["Dosyayı yazıyorum.", "\n\nyazdım"] if written else [reply])
     tool_updates = harness.of_kind("tool_call_update")
     assert tool_updates[-1]["status"] == ("completed" if written else "failed")
     assert end["status"] == "completed"

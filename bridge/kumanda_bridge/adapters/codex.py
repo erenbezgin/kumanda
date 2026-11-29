@@ -41,6 +41,7 @@ class CodexSession(RpcAgentSession):
         self._file_items: dict[str, list[dict[str, Any]]] = {}
         self._turn_waiters: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._finished_turns: dict[str, dict[str, Any]] = {}
+        self._said_this_turn = False
 
     def peer_argv(self) -> list[str]:
         return [*self.command, "app-server"]
@@ -81,6 +82,7 @@ class CodexSession(RpcAgentSession):
 
     async def run_turn(self, text: str) -> dict[str, Any]:
         assert self.peer is not None and self.peer.closed is not None
+        self._said_this_turn = False
         try:
             started = await self.peer.request("turn/start", {
                 "threadId": self.thread_id,
@@ -121,6 +123,12 @@ class CodexSession(RpcAgentSession):
             if item.get("type") == "fileChange":
                 self._file_items[str(item.get("id"))] = convert.file_changes(item.get("changes"))
             for update in convert.convert_item(method, item, self._started):
+                if update["sessionUpdate"] == s.AGENT_MESSAGE_CHUNK:
+                    # Codex items are whole messages, but ACP chunks are joined as they are:
+                    # keep a second message of the same turn apart from the first.
+                    if self._said_this_turn:
+                        update["content"] = s.text_content("\n\n" + update["content"]["text"])
+                    self._said_this_turn = True
                 self.emit(update)
         elif method == "turn/completed":
             turn = params.get("turn")

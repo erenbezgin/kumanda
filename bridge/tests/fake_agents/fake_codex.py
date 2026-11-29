@@ -128,7 +128,8 @@ while True:
             if decision == "accept":
                 (cwd / "hello.txt").write_text("selam", encoding="utf-8")
                 item("item/completed", turn, {**exec_item, "status": "completed", "aggregatedOutput": "", "exitCode": 0})
-                agent_message(turn, 1, "yazdım")
+                agent_message(turn, 1, "Dosyayı yazıyorum.")  # commentary, then the final answer
+                agent_message(turn, 2, "yazdım")
                 complete(turn)
             elif decision == "decline":
                 item("item/completed", turn, {**exec_item, "status": "declined"})
