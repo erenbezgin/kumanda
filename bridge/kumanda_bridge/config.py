@@ -53,6 +53,9 @@ class Config:
     data_dir: Path = BRIDGE_DIR / ".data"
     replay_limit: int = 200
     source_path: Path | None = None
+    codex_cli_path: str | None = None
+    gemini_cli_path: str | None = None
+    gemini_node_path: str | None = None
 
 
 # --------------------------------------------------------------------------- paths
@@ -278,6 +281,12 @@ def parse_config(
             f"(geçerli: {', '.join(sorted(VALID_PERMISSION_MODES))})"
         )
 
+    codex = _table(raw, "codex")
+    codex_cli_path = _string(codex, "cli_path", "").strip() or None
+    gemini = _table(raw, "gemini")
+    gemini_cli_path = _string(gemini, "cli_path", "").strip() or None
+    gemini_node_path = _string(gemini, "node_path", "").strip() or None
+
     permissions = _table(raw, "permissions")
     timeout = float(_number(permissions, "timeout_seconds", 600, integer=False))
     if timeout <= 0:
@@ -302,6 +311,9 @@ def parse_config(
         data_dir=data_dir,
         replay_limit=replay_limit,
         source_path=source_path,
+        codex_cli_path=codex_cli_path,
+        gemini_cli_path=gemini_cli_path,
+        gemini_node_path=gemini_node_path,
     )
 
 

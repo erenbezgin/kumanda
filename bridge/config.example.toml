@@ -30,6 +30,21 @@ setting_sources = ["user", "project", "local"]
 # "acceptEdits": dosya düzenlemeleri sorulmadan onaylanır. "plan": salt-okur.
 permission_mode = "default"
 
+[codex]
+# Codex CLI'ının (codex.exe) yolu. Boş bırakılırsa sırayla aranır:
+#   1) PATH'teki codex.exe
+#   2) npm global paketi (@openai/codex) içindeki codex.exe
+#   3) Codex masaüstü uygulamasının gömülü codex.exe'si
+cli_path = ""
+
+[gemini]
+# Gemini CLI'ının giriş script'i (gemini.js) ya da gemini.exe. Boş bırakılırsa npm
+# global paketi (@google/gemini-cli) aranır. Gemini, GEMINI_API_KEY ortam değişkeniyle
+# çalışır; Google hesabıyla giriş bu istemcide artık desteklenmiyor.
+cli_path = ""
+# gemini.js'i çalıştıracak node.exe. Boşsa PATH'teki node kullanılır.
+node_path = ""
+
 [permissions]
 # Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).
 timeout_seconds = 600
