@@ -6,6 +6,8 @@ Flutter uygulaması:
 
 - **Eşleştirme:** köprünün terminalde bastığı QR kodu okutun ya da adres ve token'ı
   elle girin. Token telefonda `flutter_secure_storage` ile (Android Keystore) saklanır.
+  Bir köprünün birden fazla adresi saklanır (Tailscale `wss` ve yerel) ve her bağlanışta
+  sırayla denenir: önce Tailscale, sonra yerel.
 - **Oturumlar:** aktif ve bitmiş oturumlar, bekleyen onaylar en üstte; her oturumda
   agent'ın ikonu ve adı. Yeni oturumda agent'ı (köprünün çalıştıramadıkları gri ve
   nedeniyle) ve köprünün `allowed_roots` klasörleri içinden bir klasör seçersiniz.
@@ -87,6 +89,28 @@ Kabloyu çıkarıp takınca, telefon yeniden başlayınca ya da `adb` sunucusu y
 başlayınca bu komutu tekrar çalıştırın. Uygulama bağlanamazsa ilk bakılacak yer
 burasıdır.
 
+## Her yerden bağlantı: Tailscale
+
+Köprü `--tailscale` ile çalışınca telefon ona mobil veri dahil her yerden
+`wss://<makine>.<tailnet>.ts.net/ws` adresiyle, Tailscale'in sertifikasıyla (TLS) bağlanır.
+Kurulum köprünün README'sinde (Telefondan erişim → Tailscale kurulumu). Telefon tarafı:
+
+1. Tailscale uygulamasını kurun, **bilgisayardakiyle aynı hesapla** giriş yapın ve
+   bağlanın (VPN izni istenir).
+2. Köprüyü `--tailscale --qr` ile başlatıp QR'ı **yeniden okutun**: yeni QR hem Tailscale
+   hem yerel adresi taşır. Eski eşleştirme yalnızca yerel adresi bilir.
+3. Oturum listesinin altında hangi adresle bağlı olduğunuz görünür
+   ("Köprü: https://… (Tailscale)").
+
+Uygulama adresleri sırayla dener; Tailscale adresine ulaşamazsa yerel adrese (USB ile
+`adb reverse`) geçer. Hiçbirine ulaşamazsa bağlantı şeridinde **"Telefonda Tailscale
+açık mı?"** ipucu çıkar. Köprü Tailscale hesabınızı reddederse (farklı hesap) bunu
+ayrıca söyler.
+
+`wss` bağlantısında sertifika tam doğrulanır: telefonun güvendiği bir sertifika
+otoritesinin (Tailscale için Let's Encrypt) imzası ve adla eşleşme şart, atlamanın
+yolu yok. Bilgisayar uyku modundayken bağlantı olmaz.
+
 ## Derleme ve kurulum
 
 ```powershell
@@ -104,9 +128,9 @@ adb install -r build\app\outputs\flutter-apk\app-debug.apk
 
 ## İlk kullanım
 
-1. Bilgisayarda köprüyü başlatın: `cd bridge`, `.venv\Scripts\python -m kumanda_bridge`.
-   QR kodu tekrar görmek için `--qr`.
-2. `adb reverse tcp:8765 tcp:8765`
+1. Bilgisayarda köprüyü başlatın: `cd bridge`, `.venv\Scripts\python -m kumanda_bridge`
+   (Tailscale ile: `--tailscale`). QR kodu tekrar görmek için `--qr`.
+2. USB ile: `adb reverse tcp:8765 tcp:8765`. Tailscale ile: telefonda Tailscale bağlı olsun.
 3. Uygulamada **QR kodu okut** ile terminaldeki kodu okutun. Ya da elle: adres
    `127.0.0.1:8765`, token `bridge\.data\token` dosyasının içeriği.
 4. **Yeni oturum** → klasörü seçin → **Bu klasörde başlat** → isteğinizi yazın.
@@ -124,8 +148,10 @@ flutter test
 |---|---|
 | `test/protocol/jsonrpc_test.dart` | JSON-RPC çerçevesi |
 | `test/protocol/models_test.dart` | SCHEMA.md örneklerinin birebir ayrıştırılması, onay cevabının biçimi |
-| `test/protocol/pairing_test.dart` | QR adresi ve elle girilen adres/token |
-| `test/protocol/bridge_client_test.dart` | El sıkışma, yeniden bağlanma, `lastSeq`'ten devam, tekrar ayıklama, bekleyen onayların yeniden senkronu, yanlış token, istek/hata eşleme |
+| `test/protocol/pairing_test.dart` | QR adresi (Tailscale + yerel, `addr=`), elle girilen adres/token, Tailscale adreslerinin tanınması, eski tek adresli kaydın okunması |
+| `test/protocol/bridge_client_test.dart` | El sıkışma, yeniden bağlanma, `lastSeq`'ten devam, tekrar ayıklama, bekleyen onayların yeniden senkronu, yanlış token, istek/hata eşleme; adreslerin sırayla denenmesi (Tailscale'den yerele geçiş, her turda baştan) |
+| `test/protocol/transport_test.dart` | `wss`: güvenilmeyen (kendinden imzalı) sertifikanın reddedilmesi |
+| `test/widgets/connection_hints_test.dart` | Bağlanamayınca "Telefonda Tailscale açık mı?" ve hesap reddi ipuçları |
 | `test/state/timeline_test.dart` | Olaylardan mesaj/araç/turn öğeleri |
 | `test/state/bridge_store_test.dart` | Riverpod store: oturumlar, onaylar, geçmiş |
 | `test/widgets/approval_card_test.dart` | Onay kartı: butonlar, not, sayaç, süre dolması |
@@ -163,5 +189,6 @@ lib/
 - Uygulama arka plandayken bildirim yok; onaylar uygulama açılınca görünür.
 - Claude'un yanıtları düz metin olarak gösterilir (Markdown işlenmez).
 - Aynı anda tek köprü ile eşleşilir.
-- Bağlantı `ws://` (şifresiz). USB/`adb reverse` ya da Tailscale dışında kullanmadan
-  önce köprünün README'sindeki güvenlik notlarını okuyun.
+- Yerel adres `ws://` (şifresiz). USB/`adb reverse` dışında (örn. LAN IP'si) kullanmadan
+  önce köprünün README'sindeki güvenlik notlarını okuyun; uzaktan erişim için Tailscale
+  (`wss`) kullanın.
