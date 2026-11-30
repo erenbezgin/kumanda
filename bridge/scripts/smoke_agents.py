@@ -13,11 +13,11 @@ Uses your logins and costs a few turns of each agent. Run from bridge/:
 
     .venv\Scripts\python scripts\smoke_agents.py            # every available agent
     .venv\Scripts\python scripts\smoke_agents.py codex      # only Codex
-    .venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low ^
-        --workspace-dir %USERPROFILE%\kumanda-smoke
+    .venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low
 
-A target is ``agent`` or ``agent/backend``. agy does not ask before writing
-files under %TEMP% (FINDINGS.md §5), so test it with --workspace-dir outside it.
+A target is ``agent`` or ``agent/backend``. The run folder is created under
+C:\kumanda-tmp (see testroot.py) and deleted at the end: not under %TEMP%,
+where the bridge refuses to run sessions and agy would not ask before writing.
 """
 
 from __future__ import annotations
@@ -27,13 +27,14 @@ import asyncio
 import contextlib
 import json
 import sys
-import tempfile
+import os
 import time
 from pathlib import Path
 from typing import Any
 
 import websockets
 from e2e_test_page import BridgeProcess, Workspace, free_port, log
+from testroot import new_run_folder
 
 GREETING = "Sadece 'merhaba' de, başka hiçbir şey yapma ve hiçbir araç kullanma."
 WRITE = ("Bu klasörde hello.txt adında bir dosya oluştur ve içine yalnızca selam yaz. "
@@ -145,15 +146,16 @@ def main() -> int:
     parser.add_argument("agents", nargs="*", help="agent or agent/backend to test (default: every available agent)")
     parser.add_argument("--model", help="model for session/new")
     parser.add_argument("--effort", help="effort for session/new")
-    parser.add_argument("--workspace-dir", type=Path, help="create the workspace in this folder instead of %%TEMP%%")
+    parser.add_argument("--workspace-dir", type=Path,
+                        help="where to create the run folder (default: KUMANDA_TEST_ROOT or C:/kumanda-tmp)")
     parser.add_argument("--keep", action="store_true", help="keep the workspace")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     if args.workspace_dir:
-        args.workspace_dir.mkdir(parents=True, exist_ok=True)
-    workspace = Workspace(Path(tempfile.mkdtemp(prefix="kumanda-smoke-", dir=args.workspace_dir)))
+        os.environ["KUMANDA_TEST_ROOT"] = str(args.workspace_dir)
+    workspace = Workspace(new_run_folder("smoke"))
     options = {k: v for k, v in (("model", args.model), ("effort", args.effort)) if v}
     port = free_port()
     workspace.write_config(port, None)

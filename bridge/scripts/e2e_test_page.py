@@ -39,7 +39,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 import urllib.request
@@ -53,6 +52,7 @@ BRIDGE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BRIDGE_DIR))
 
 from kumanda_bridge.proctree import is_process_alive  # noqa: E402
+from testroot import new_run_folder, remove_run_folder  # noqa: E402
 
 PROMPT_WRITE = (
     "Bu klasörde hello.txt adında bir dosya oluştur ve içine yalnızca selam yaz. "
@@ -227,11 +227,9 @@ class Workspace:
         self.config.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def remove(self) -> None:
-        for _ in range(10):  # the browser may hold profile files for a moment after exit
-            shutil.rmtree(self.root, ignore_errors=True)
-            if not self.root.exists():
-                return
-            time.sleep(0.5)
+        """Delete the run folder (closing IDE windows opened on it first)."""
+        if not remove_run_folder(self.root):
+            log(f"could not remove {self.root}")
 
 
 # ------------------------------------------------------------------- bridge
@@ -634,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
 
-    workspace = Workspace(Path(tempfile.mkdtemp(prefix="kumanda-e2e-")))
+    workspace = Workspace(new_run_folder("e2e"))
     port = args.port or free_port()
     workspace.write_config(port, args.cli_path)
     bridge = BridgeProcess(workspace, port)
