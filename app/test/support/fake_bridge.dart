@@ -9,7 +9,16 @@ import 'package:kumanda/protocol/pairing.dart';
 import 'package:kumanda/protocol/transport.dart';
 
 const token = 'test-token-0123456789-abcdefghijklmnopqrstuv';
-const pairing = Pairing(host: '127.0.0.1', port: 8765, token: token);
+const pairing = Pairing(addresses: [BridgeAddress(host: '127.0.0.1', port: 8765)], token: token);
+
+/// The pairing a Tailscale QR code gives: wss on the tailnet first, then local.
+const tailscalePairing = Pairing(
+  addresses: [
+    BridgeAddress(host: 'pc.tail1234.ts.net', port: 443, secure: true),
+    BridgeAddress(host: '127.0.0.1', port: 8765),
+  ],
+  token: token,
+);
 
 /// The bridge's end of one WebSocket.
 class FakeSocket implements BridgeSocket {

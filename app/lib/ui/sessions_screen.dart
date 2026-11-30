@@ -108,7 +108,7 @@ class SessionsScreen extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        S.connectedTo(pairing.address, state.bridgeVersion),
+                        S.connectedTo(pairing.primary.label, state.bridgeVersion),
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                       ),
