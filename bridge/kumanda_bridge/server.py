@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from . import __version__
 from . import schema as s
 from .agents import AGENT_IDS
+from .catalog import ModelCatalog, agents_json
 from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
 from .hub import Connection, Hub
@@ -53,6 +54,13 @@ class Bridge:
     store: Store
     hub: Hub
     manager: SessionManager
+    catalog: ModelCatalog = field(default_factory=ModelCatalog)
+
+    def agents(self, *, fresh: bool = False) -> list[dict[str, Any]]:
+        """Agent statuses with each backend's models; starts fetching stale model lists."""
+        statuses = self.manager.registry.statuses(fresh=fresh)
+        self.catalog.refresh([b for status in statuses for b in status.all_backends()])
+        return agents_json(statuses, self.catalog)
 
 
 _INVALID_JSON = object()
@@ -123,6 +131,7 @@ class ClientConnection:
             s.M_SESSION_LIST: self._session_list,
             s.M_SESSION_HISTORY: self._session_history,
             s.M_FOLDERS_LIST: self._folders_list,
+            s.M_AGENTS_LIST: self._agents_list,
         }
 
     # ----------------------------------------------------------- transport
@@ -203,7 +212,7 @@ class ClientConnection:
                 {
                     "protocolVersion": s.PROTOCOL_VERSION,
                     "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": __version__},
-                    "agents": [status.to_json() for status in manager.registry.statuses()],
+                    "agents": self.bridge.agents(),
                     "sessions": manager.list_sessions(),
                     "latestSeq": store.latest_seq(),
                     "replay": {"count": len(replay), "truncated": missed > len(replay)},
@@ -348,6 +357,13 @@ class ClientConnection:
             raise s.RpcError(s.SESSION_NOT_FOUND, "unknown session") from e
         return {"events": events, "hasMore": has_more}
 
+    async def _agents_list(self, params: dict[str, Any]) -> Any:
+        """Fresh statuses; with ``refresh: true`` waits for the model lists to be fetched again."""
+        if params.get("refresh") is True:
+            statuses = self.bridge.manager.registry.statuses(fresh=True)
+            await self.bridge.catalog.refreshed([b for st in statuses for b in st.all_backends()], force=True)
+        return {"agents": self.bridge.agents(fresh=True)}
+
     async def _folders_list(self, params: dict[str, Any]) -> Any:
         try:
             # Off the event loop: listing a folder on a slow or network drive can block.
@@ -360,7 +376,9 @@ def create_app(bridge: Bridge) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bridge.manager.recover()
+        bridge.agents()  # start listing models in the background
         yield
+        await bridge.catalog.close()
         await bridge.manager.close_all(CLOSED_BRIDGE_SHUTDOWN)
 
     app = FastAPI(

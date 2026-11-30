@@ -46,6 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import uvicorn
 
     from .agents import AgentRegistry
+    from .catalog import CLI_LOADERS, ModelCatalog
     from .config import ConfigError, find_cli_path, load_config
     from .hub import Hub
     from .security import TOKEN_FILE_NAME, is_loopback_host, load_or_create_token, pairing_url, print_pairing
@@ -94,7 +95,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     store = Store(config.data_dir / "kumanda.db")
     hub = Hub()
     manager = SessionManager(config=config, store=store, hub=hub, cli_path=cli_path, registry=registry)
-    app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager))
+    catalog = ModelCatalog(loaders=CLI_LOADERS)
+    app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager, catalog=catalog))
     log.info("Test sayfası: http://%s:%s/", config.host, config.port)
     try:
         # No reload/workers: on Windows those switch uvicorn to a selector loop,

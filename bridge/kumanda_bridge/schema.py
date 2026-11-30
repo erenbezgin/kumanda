@@ -26,6 +26,7 @@ M_SESSION_CLOSE = "session/close"
 M_SESSION_LIST = "session/list"
 M_SESSION_HISTORY = "session/history"
 M_FOLDERS_LIST = "folders/list"
+M_AGENTS_LIST = "agents/list"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"
