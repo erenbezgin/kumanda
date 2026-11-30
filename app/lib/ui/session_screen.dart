@@ -160,7 +160,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final running = sessionState == SessionState.running;
     final open = info?.isOpen ?? false;
     final agentTitle = info == null ? '' : state.agent(info.agent)?.title ?? S.agentName(info.agent);
-    final options = info == null ? '' : state.sessionOptionsLabel(info);
+    final options = info == null ? '' : sessionOptionsText(state, info);
     final lastIde = ref.watch(sessionChoicesProvider.select((c) => c.value?.lastIde));
     final ides = [...state.ides]..sort((a, b) => (b.id == lastIde ? 1 : 0) - (a.id == lastIde ? 1 : 0));
     final neighbours = info == null || !open ? const <SessionInfo>[] : state.openSessionsIn(info.cwd, except: _id);

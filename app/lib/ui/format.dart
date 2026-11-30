@@ -10,6 +10,7 @@ import '../l10n/strings.dart';
 import '../protocol/bridge_client.dart';
 import '../protocol/jsonrpc.dart';
 import '../protocol/models.dart';
+import '../state/bridge_store.dart';
 
 /// Last component of a Windows or POSIX path: `C:\projeler\app` → `app`.
 String folderName(String path) {
@@ -25,6 +26,19 @@ String relativeTime(DateTime? time, DateTime now) {
   if (elapsed.inHours < 1) return S.minutesAgo(elapsed.inMinutes);
   if (elapsed.inDays < 1) return S.hoursAgo(elapsed.inHours);
   return S.daysAgo(elapsed.inDays);
+}
+
+/// What a session runs, for display: "Antigravity (agy) · Gemini 3.8 Flash · Düşük".
+/// The CLI is named only for agents that have more than one.
+String sessionOptionsText(BridgeState state, SessionInfo session) {
+  final agent = state.agent(session.agent);
+  final backend = session.backend == null ? null : agent?.backend(session.backend);
+  final model = backend?.model(session.model)?.name ?? session.model;
+  return [
+    if (backend != null && (agent?.backends.length ?? 0) > 1) backend.title,
+    ?model,
+    if (session.effort != null) S.effortName(session.effort!),
+  ].join(' · ');
 }
 
 /// Local date and time, e.g. "30.11.2026 06:55".

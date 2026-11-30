@@ -73,18 +73,6 @@ class BridgeState {
     return null;
   }
 
-  /// What a session runs, for display: "Antigravity (agy) · gemini-4-neon · high".
-  String sessionOptionsLabel(SessionInfo session) {
-    final agent = this.agent(session.agent);
-    final backend = session.backend == null ? null : agent?.backend(session.backend);
-    final model = backend?.model(session.model)?.name ?? session.model;
-    return [
-      if (backend != null && (agent?.backends.length ?? 0) > 1) backend.title,
-      ?model,
-      ?session.effort,
-    ].join(' · ');
-  }
-
   IdeInfo? ide(String? id) {
     for (final ide in ides) {
       if (ide.id == id) return ide;
