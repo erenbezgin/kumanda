@@ -180,7 +180,7 @@ oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmed
 | **AŞAMA 3 — Çoklu agent** (uygulandı) | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
 | **AŞAMA 4 — Antigravity, oturum seçenekleri, Git ekranı** (uygulandı) | Antigravity CLI (`agy`) adapter'ı; yeni oturumda aynı aile için CLI seçimi (Gemini: `gemini` ya da `agy`), model ve effort seçimi, IDE'de açma (`ide/open`); salt okunur Git ekranı (`git/status`, `git/log`, `git/diff`) ve uygulamada "Değişiklikler" sekmesi. |
 | **AŞAMA 5 — Onay modları** (uygulandı) | Oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla", isteğe bağlı süreyle; köprü tarafında tek kural motoru ve hiçbir modda otomatik geçmeyen kurallar (aşağıda). |
-| **AŞAMA 6 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
+| **AŞAMA 6 — Dışarıdan bağlantı** (uygulandı) | `--tailscale`: köprü 127.0.0.1'de kalır, `tailscale serve` onu tailnet'te https/wss olarak yayınlar; yalnızca izinli Tailscale hesapları; QR'da birden fazla adres, uygulamada sırayla deneme; oturum açılışında otomatik başlatma. |
 | **AŞAMA 7 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
 
 Her aşamanın sonunda durulur, kullanıcı onayı beklenir. Sık commit, aşama sonunda push.
@@ -229,6 +229,34 @@ Her aşamanın sonunda durulur, kullanıcı onayı beklenir. Sık commit, aşama
   şeritte, tek dokunuşla "Her şeyi sor"a dönülür.
 - Kural motoru için kapsamlı unit testler (yol kaçışları, büyük/küçük harf, junction,
   komut varyasyonları).
+
+### AŞAMA 6 ayrıntıları
+
+- **`--tailscale`:** köprü `tailscale.exe`'yi bulur (config, PATH, `C:\Program Files\Tailscale`),
+  `tailscale status --json` ile çalışıyor mu / giriş var mı / MagicDNS ve HTTPS sertifikaları
+  açık mı / sürüm ≥ 1.52 kontrol eder, sorun varsa Türkçe "Düzeltme" satırıyla çıkar.
+  Ayrı bir yerel portu (`tailscale.local_port`, 8766) dinler ve
+  `tailscale serve --bg --https=443 http://127.0.0.1:8766` ekler; başkasına ait bir 443
+  ayarına dokunmaz; önceki çalışmadan kalan kendi ayarını sahiplenir; kapanırken
+  (Ctrl+C, Ctrl+Break, konsolu kapatma) kaldırır.
+- **Hesap kontrolü:** `Tailscale-User-Login` yalnızca serve portunda ve yalnızca bağlantı
+  gerçekten `tailscaled` sürecinden geliyorsa (Windows TCP tablosu + servis PID'i)
+  dikkate alınır. İzinli hesaplar `tailscale.allowed_logins`, boşsa bilgisayarın kendi
+  hesabı. Token kontrolü aynen.
+- **Eşleştirme:** QR `https://<makine>.<tailnet>.ts.net/#token=…&addr=http://127.0.0.1:8765/`.
+  Uygulama adres listesini saklar (eski tek adresli kayıt da okunur), önce Tailscale wss
+  sonra yerel dener; bağlanamazsa "Telefonda Tailscale açık mı?" ipucu, 403'te hesap
+  reddi ipucu. wss sertifikası tam doğrulanır.
+- **Otomatik başlatma:** `install-autostart` / `uninstall-autostart`; Görev
+  Zamanlayıcı'da oturum açılışında, 30 sn gecikmeyle, `pythonw.exe` ile penceresiz,
+  normal haklarla; log `.data/bridge.log`. Uykudaki bilgisayara bağlanılamaz.
+- **Test:** köprüde sahte `tailscale` CLI çıktılarıyla birim testleri, gerçek Windows
+  çağrılarıyla bağlantı sahibi testi, geçici görev adıyla gerçek `schtasks` kur/kaldır;
+  sahte CLI (bat) ile köprü süreci uçtan uca (serve ekleme, sahte başlıklı doğrudan
+  bağlantının 403'ü, Ctrl+Break'te geri alma, zorla kapatılınca sonraki başlangıçta
+  sahiplenme, `pythonw` ile penceresiz çalışma). Uygulamada adres listesi, sıralı deneme,
+  ipuçları ve kendinden imzalı sertifikanın reddi. Gerçek Tailscale ile deneme
+  kullanıcıda (geliştirme makinesinde Tailscale kurulu değildi).
 
 Sonraya not: aynı klasörde çalışan agent'lar için **ayrı git worktree** desteği (her
 oturum kendi worktree'sinde, sonra birleştirme). AŞAMA 3'te yalnızca uyarı gösterilir.
