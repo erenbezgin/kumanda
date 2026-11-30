@@ -114,9 +114,57 @@ oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmed
 | Aşama | Kapsam |
 |---|---|
 | **AŞAMA 3 — Çoklu agent** (uygulandı) | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
-| **AŞAMA 4 — Onay modları** | Her şeyi sor / dosya düzenlemelerini otomatik onayla / hepsini otomatik onayla. Güvenlik kuralları (hangi araç, hangi yol, hangi komut otomatik geçebilir) ayrıca tasarlanacak. |
-| **AŞAMA 5 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
-| **AŞAMA 6 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
+| **AŞAMA 4 — Antigravity, oturum seçenekleri, Git ekranı** | Antigravity CLI (`agy`) adapter'ı; yeni oturumda aynı aile için CLI seçimi (Gemini: `gemini` ya da `agy`), model ve effort seçimi, IDE'de açma (`ide/open`); salt okunur Git ekranı (`git/status`, `git/log`, `git/diff`) ve uygulamada "Değişiklikler" sekmesi. |
+| **AŞAMA 5 — Onay modları** | Oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla", isteğe bağlı süreyle; köprü tarafında tek kural motoru ve hiçbir modda otomatik geçmeyen kurallar (aşağıda). |
+| **AŞAMA 6 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
+| **AŞAMA 7 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
+
+Her aşamanın sonunda durulur, kullanıcı onayı beklenir. Sık commit, aşama sonunda push.
+
+### AŞAMA 4 ayrıntıları
+
+- **A) Antigravity (`agy`) adapter'ı:** `~/.gemini/bin/agy.exe`. Önce keşif (`agy --help`,
+  ACP modu, headless stream-json, Google hesabıyla giriş, Windows'ta TTY yokken asılma
+  sorunu #318, gerekirse ConPTY). Bulgular FINDINGS.md'de. Durum diğer agent'lar gibi
+  (`available` / `not_installed` / `not_logged_in`).
+- **B) Oturum seçenekleri (yeni oturum ekranında):**
+  - CLI/uygulama: aynı aile için alternatif varsa seçim (Gemini: `gemini` CLI ya da
+    `agy`). `initialize`'da her agent için `backends` listesi.
+  - Model ve effort: her agent'ın desteklediği modeller (CLI'dan listelenebiliyorsa
+    oradan, yoksa bilinen liste) ve varsa effort/reasoning seviyesi. Seçim oturum
+    kaydına yazılır, oturum ekranında görünür; uygulama her agent için son seçimi
+    hatırlar.
+  - IDE: köprü kurulu IDE'leri bulur (VS Code, Antigravity IDE, Cursor; sabit, bilinen
+    yollardan). `ide/open {path, ide}`: yalnızca `allowed_roots` içindeki klasörü,
+    yalnızca bulunan IDE'lerle, ayrık süreç olarak açar. Oturum ekranında "PC'de aç",
+    yeni oturumda "başlarken IDE'de aç".
+- **C) Git ekranı (salt okunur):** `git/status`, `git/log`, `git/diff` (commit ya da
+  çalışma ağacı; büyük diff'ler kırpılır). Yalnızca `allowed_roots` içindeki repolar;
+  git shell olmadan argüman listesiyle çalışır. Uygulamada projeye/oturuma bağlı
+  "Değişiklikler" sekmesi: commit'lenmemiş değişiklikler, commit listesi (mesaj, yazar,
+  saat, dosya sayısı, +/-), renkli diff görüntüleyici. Bir oturum sırasında atılan
+  commit'ler o oturumun agent'ıyla işaretlenir.
+
+### AŞAMA 5 ayrıntıları (AŞAMA 4 bitip onay verilince)
+
+- Oturum başına mod, telefondan oturum sırasında değiştirilebilir: "Her şeyi sor"
+  (varsayılan) / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla". İsteğe
+  bağlı süre: bu turn / 30 dk / oturum.
+- Otomatik onay köprü tarafında, tek bir kural motorunda. **Asla otomatik
+  onaylanmayacaklar** (config.toml'dan genişletilebilir liste): oturum klasörü dışındaki
+  yollar (`..` ve junction dahil), `.env` / `.ssh` / credentials gibi gizli dosyalar,
+  toplu silme (`rm -rf`, `Remove-Item -Recurse`, `del /s`), `git push --force`,
+  `git reset --hard`, format/diskpart, registry, shutdown, indirip çalıştırma
+  (`curl | iex` vb.). Bunlar her modda telefona sorulur.
+- **Codex kısıtlı:** sandbox'sız çalıştığı için "Hepsini otomatik onayla" Codex'te hiç
+  sunulmaz; "Düzenlemeler" modunda yalnızca oturum klasörü içindeki dosya değişikliği
+  onayları otomatik olur, shell komutları her zaman sorulur.
+- config.toml'da izin verilen en yüksek mod sınırı.
+- Her otomatik karar `permission_resolved` olarak `auto:<kural>` ile kaydedilir;
+  uygulamada ayrı rozetle görünür. Oturum ekranında aktif mod her zaman görünür bir
+  şeritte, tek dokunuşla "Her şeyi sor"a dönülür.
+- Kural motoru için kapsamlı unit testler (yol kaçışları, büyük/küçük harf, junction,
+  komut varyasyonları).
 
 Sonraya not: aynı klasörde çalışan agent'lar için **ayrı git worktree** desteği (her
 oturum kendi worktree'sinde, sonra birleştirme). AŞAMA 3'te yalnızca uyarı gösterilir.
