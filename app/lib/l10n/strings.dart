@@ -338,4 +338,37 @@ abstract final class S {
   static String errorAgentStart(String detail) => 'Agent başlatılamadı: $detail';
   static String errorIde(String detail) => 'IDE açılamadı: $detail';
   static String errorGeneric(String detail) => 'Hata: $detail';
+
+  // ---------------------------------------- notifications & settings
+  static const settingsTitle = 'Ayarlar';
+  static const notificationsSection = 'Bildirimler';
+  static const notificationsEnabledTitle = 'Arka plan bildirimleri';
+  static const notificationsEnabledSubtitle =
+      'Uygulama arka plandayken bağlantıyı açık tutar; onay isteklerini ve tur sonlarını bildirir.';
+  static const turnNotificationsTitle = 'Tur sonu ve hata bildirimleri';
+  static const turnNotificationsSubtitle =
+      'Agent işini bitirdiğinde ya da hata olduğunda düşük öncelikli bildirim göster.';
+  static const notificationPermissionTitle = 'Bildirim izni';
+  static const notificationPermissionGranted = 'İzin verildi';
+  static const notificationPermissionMissing = 'Android 13+ cihazlarda bildirimler için izin gerekir.';
+  static const requestPermission = 'İzin iste';
+  static const openSystemSettings = 'Ayarları aç';
+  static const batteryOptimizationTitle = 'Pil optimizasyonu';
+  static const batteryOptimizationExempt = 'Kısıtlama yok (muaf)';
+  static const batteryOptimizationRestricted =
+      'Arka plan bağlantısının kesilmemesi için uygulamayı pil optimizasyonundan muaf tutun.';
+  static const openBatterySettings = 'Pil ayarlarını aç';
+
+  static const notifServiceConnected = 'Kumanda bağlı';
+  static const notifServiceListening = 'Arka planda dinleniyor';
+  static const notifServiceDisconnected = 'Bağlantı yok';
+  static const notifServiceReconnecting = 'Yeniden bağlanılıyor…';
+  static const notifServiceAuthFailed = 'Token reddedildi; yeniden eşleştirin.';
+  static const notifStop = 'Durdur';
+
+  static const notifSecretFile = 'gizli dosya';
+  static const notifRedacted = '[GİZLİ]';
+  static const notifTurnCompleted = 'Tur tamamlandı';
+  static const notifTurnFailed = 'Tur hata ile bitti';
+  static const notifAgentError = 'Agent hatası';
 }
