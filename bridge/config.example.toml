@@ -6,6 +6,8 @@
 # Oturumların açılabileceği klasörler. Bir oturum yalnızca bu klasörlerin
 # kendisinde veya alt klasörlerinde başlatılabilir.
 # Liste BOŞSA HİÇBİR OTURUM AÇILAMAZ.
+# Geçici klasörler (%TEMP%, AppData\Local\Temp) kabul edilmez: Antigravity
+# (agy) oralarda dosya yazmalarını onay sormadan yapıyor.
 # Windows yollarında / kullanın ya da tek tırnak ('C:\Users\...') kullanın:
 #   allowed_roots = ["C:/Users/ben/projeler", 'D:\kod']
 allowed_roots = []
@@ -51,6 +53,23 @@ node_path = ""
 #   2) PATH'teki agy.exe
 # Google hesabıyla giriş çalışır: bilgisayarda bir kez 'agy' çalıştırıp giriş yapın.
 cli_path = ""
+
+[approvals]
+# Telefondan seçilebilecek en otomatik onay modu:
+#   "ask"   = her şey telefona sorulur (otomatik onay yok)
+#   "edits" = oturum klasöründeki dosya düzenlemeleri otomatik onaylanabilir
+#   "all"   = her şey otomatik onaylanabilir (Codex'te sunulmaz)
+# Hangi modda olursa olsun aşağıdakiler HER ZAMAN sorulur: oturum klasörü
+# dışındaki yollar, .env/.ssh/anahtar gibi gizli dosyalar, toplu silme,
+# git push --force, git reset --hard, format/diskpart, registry, kapatma,
+# indirip çalıştırma (curl | iex vb.).
+max_mode = "all"
+# Bunlara ek olarak her zaman sorulacak komutlar (büyük/küçük harf duyarsız
+# düzenli ifadeler), örn. ["\\bnpm\\s+publish\\b", "\\bdocker\\b"]
+never_auto_commands = []
+# Ek olarak her zaman sorulacak dosyalar (glob; dosya adına ya da oturum
+# klasörüne göre yola uyar), örn. ["*.sqlite", "deploy/*"]
+never_auto_paths = []
 
 [permissions]
 # Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).

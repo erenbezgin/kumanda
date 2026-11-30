@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import stat
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +33,8 @@ VALID_PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan"})
 BATCH_SUFFIXES = (".cmd", ".bat", ".ps1")
 # folders/list returns at most this many subfolders.
 MAX_FOLDER_ENTRIES = 500
+# Approval modes, least to most automatic (PLAN.md, AŞAMA 5).
+APPROVAL_MODES = ("ask", "edits", "all")
 
 
 class ConfigError(ValueError):
@@ -57,6 +61,10 @@ class Config:
     gemini_cli_path: str | None = None
     gemini_node_path: str | None = None
     antigravity_cli_path: str | None = None
+    # [approvals]: the most automatic mode a session may use, and extra never-auto rules.
+    max_approval_mode: str = "all"
+    never_auto_commands: tuple[str, ...] = ()
+    never_auto_paths: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- paths
@@ -90,6 +98,41 @@ def is_path_allowed(path: str | os.PathLike[str], roots: Sequence[str]) -> bool:
     return False
 
 
+# ------------------------------------------------------------------ temp folders
+
+
+def system_temp_dirs(env: Mapping[str, str] | None = None) -> list[str]:
+    """This machine's temporary folders (%TEMP%, %TMP%, AppData\\Local\\Temp, Windows\\Temp)."""
+    env = os.environ if env is None else env
+    candidates = [tempfile.gettempdir(), env.get("TEMP"), env.get("TMP")]
+    if env.get("LOCALAPPDATA"):
+        candidates.append(os.path.join(env["LOCALAPPDATA"], "Temp"))
+    if env.get("SystemRoot"):
+        candidates.append(os.path.join(env["SystemRoot"], "Temp"))
+    return [c for c in dict.fromkeys(candidates) if c]
+
+
+_APPDATA_TEMP = re.compile(r"(^|[\\/])appdata[\\/]local[\\/]temp([\\/]|$)")
+
+
+def is_temp_path(
+    path: str | os.PathLike[str], temp_dirs: Sequence[str] | None = None, *, any_user_temp: bool = True
+) -> bool:
+    """True inside a temporary folder: this machine's, or any user's ``AppData\\Local\\Temp``.
+
+    agy writes files there without asking (FINDINGS.md §5), so sessions must
+    never run in one.
+    """
+    dirs = system_temp_dirs() if temp_dirs is None else temp_dirs
+    if is_path_allowed(path, dirs):
+        return True
+    return any_user_temp and bool(_APPDATA_TEMP.search(normalize_path(path)))
+
+
+# Tests replace this: pytest's own folders live under %TEMP%.
+temp_check = is_temp_path
+
+
 def resolve_session_cwd(cwd: object, roots: Sequence[str]) -> str:
     """Validate a requested session directory and return its real path."""
     if not roots:
@@ -106,6 +149,8 @@ def resolve_session_cwd(cwd: object, roots: Sequence[str]) -> str:
         raise PathNotAllowed(f"klasör bulunamadı: {cwd}")
     if not is_path_allowed(real, roots):
         raise PathNotAllowed(f"klasör izinli kökler (allowed_roots) dışında: {cwd}")
+    if temp_check(real):
+        raise PathNotAllowed(f"geçici klasörlerde (TEMP) oturum açılamaz: {cwd}")
     return real
 
 
@@ -258,6 +303,11 @@ def parse_config(
             log.warning("allowed_roots: klasör yok, yok sayılıyor: %s", entry)
             continue
         real = os.path.realpath(expanded)
+        if temp_check(real):
+            raise ConfigError(
+                f"allowed_roots geçici bir klasör (TEMP) olamaz: {entry!r}. Antigravity (agy) oradaki "
+                "dosya yazmalarını onay sormadan yapıyor (FINDINGS.md §5); kalıcı bir proje klasörü verin."
+            )
         if normalize_path(real) not in {normalize_path(r) for r in roots}:
             roots.append(real)
 
@@ -290,6 +340,18 @@ def parse_config(
     antigravity = _table(raw, "antigravity")
     antigravity_cli_path = _string(antigravity, "cli_path", "").strip() or None
 
+    approvals = _table(raw, "approvals")
+    max_mode = _string(approvals, "max_mode", "all")
+    if max_mode not in APPROVAL_MODES:
+        raise ConfigError(f"approvals.max_mode geçersiz: {max_mode!r} (geçerli: {', '.join(APPROVAL_MODES)})")
+    never_commands = _string_list(approvals, "never_auto_commands", [])
+    for pattern in never_commands:
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise ConfigError(f"approvals.never_auto_commands: geçersiz düzenli ifade {pattern!r}: {e}") from e
+    never_paths = [p for p in _string_list(approvals, "never_auto_paths", []) if p.strip()]
+
     permissions = _table(raw, "permissions")
     timeout = float(_number(permissions, "timeout_seconds", 600, integer=False))
     if timeout <= 0:
@@ -318,6 +380,9 @@ def parse_config(
         gemini_cli_path=gemini_cli_path,
         gemini_node_path=gemini_node_path,
         antigravity_cli_path=antigravity_cli_path,
+        max_approval_mode=max_mode,
+        never_auto_commands=tuple(never_commands),
+        never_auto_paths=tuple(never_paths),
     )
 
 

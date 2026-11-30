@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from kumanda_bridge import config as config_module
 from kumanda_bridge.config import (
     EXAMPLE_CONFIG_PATH,
     ConfigError,
@@ -270,3 +271,53 @@ def test_autodetect_order_on_windows(tmp_path):
     assert find(lambda name: "X:/bin/claude.exe") == ("X:/bin/claude.exe", "path")
     assert find(lambda name: "X:/npm/claude.cmd") == (None, "sdk")
     assert find() == (None, "sdk")
+
+
+# ------------------------------------------------------------------ temp folders
+
+
+def test_temp_folders_are_recognised(tmp_path):
+    temp = tmp_path / "Temp"
+    (temp / "sub").mkdir(parents=True)
+    other = tmp_path / "work"
+    other.mkdir()
+    assert config_module.is_temp_path(temp / "sub", [str(temp)], any_user_temp=False)
+    assert not config_module.is_temp_path(other, [str(temp)], any_user_temp=False)
+    # Any user's AppData\Local\Temp, whatever the case and slashes.
+    assert config_module.is_temp_path(r"C:\Users\someone\AppData\Local\Temp\x", [])
+    assert config_module.is_temp_path("c:/users/SOMEONE/appdata/local/TEMP", [])
+    assert not config_module.is_temp_path(r"C:\Users\someone\AppData\Local\Temporary Projects", [])
+    env = {"TEMP": r"D:\t", "TMP": r"D:\t", "LOCALAPPDATA": r"C:\L", "SystemRoot": r"C:\Windows"}
+    dirs = config_module.system_temp_dirs(env)
+    assert r"D:\t" in dirs and r"C:\L\Temp" in dirs and r"C:\Windows\Temp" in dirs
+
+
+def test_temp_roots_are_a_config_error(fake_temp_dir):
+    (fake_temp_dir / "project").mkdir()
+    with pytest.raises(ConfigError, match="geçici"):
+        parse_config({"allowed_roots": [str(fake_temp_dir / "project")]})
+
+
+def test_sessions_cannot_open_in_temp_inside_an_allowed_root(tmp_path, monkeypatch):
+    root = tmp_path / "home"
+    temp = root / "AppData" / "Local" / "Temp" / "x"
+    temp.mkdir(parents=True)
+    monkeypatch.setattr(config_module, "temp_check",
+                        lambda path: config_module.is_temp_path(path, [str(root / "AppData" / "Local" / "Temp")],
+                                                                any_user_temp=False))
+    with pytest.raises(PathNotAllowed, match="geçici"):
+        resolve_session_cwd(str(temp), [str(root)])
+    assert resolve_session_cwd(str(root), [str(root)]) == os.path.realpath(root)
+
+
+def test_approvals_settings():
+    config = parse_config({"approvals": {"max_mode": "edits", "never_auto_commands": [r"\bnpm\s+publish\b"],
+                                         "never_auto_paths": ["*.sqlite", " "]}})
+    assert config.max_approval_mode == "edits"
+    assert config.never_auto_commands == (r"\bnpm\s+publish\b",)
+    assert config.never_auto_paths == ("*.sqlite",)
+    assert parse_config({}).max_approval_mode == "all"
+    with pytest.raises(ConfigError, match="max_mode"):
+        parse_config({"approvals": {"max_mode": "yolo"}})
+    with pytest.raises(ConfigError, match="düzenli ifade"):
+        parse_config({"approvals": {"never_auto_commands": ["(unclosed"]}})
