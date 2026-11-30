@@ -7,8 +7,10 @@ from kumanda_bridge.security import (
     generate_token,
     is_loopback_host,
     load_or_create_token,
+    mask_token,
     pairing_url,
     print_pairing,
+    read_token,
     verify_token,
 )
 
@@ -78,12 +80,34 @@ def test_loopback_detection():
     assert not is_loopback_host("192.168.1.10")
 
 
-def test_print_pairing_writes_qr_and_url():
+def test_print_pairing_masks_the_token_by_default():
     out = io.StringIO()
     print_pairing("http://127.0.0.1:8765/#token=abc", out)
     text = out.getvalue()
-    assert "Eşleştirme adresi: http://127.0.0.1:8765/#token=abc" in text
+    assert "Eşleştirme adresi: http://127.0.0.1:8765/#token=••••" in text
+    assert "token=abc" not in text
+    assert "--show-url" in text
     assert len(text.splitlines()) > 10  # the QR block itself
+
+
+def test_print_pairing_shows_the_full_url_only_when_asked():
+    out = io.StringIO()
+    print_pairing("http://127.0.0.1:8765/#token=abc", out, qr=False, show_url=True)
+    assert out.getvalue().strip() == "Eşleştirme adresi: http://127.0.0.1:8765/#token=abc"
+
+
+def test_mask_token_hides_every_token_and_keeps_the_rest():
+    url = "https://pc.tail1.ts.net/#token=Abc-_123&addr=http://127.0.0.1:8765/"
+    assert mask_token(url) == "https://pc.tail1.ts.net/#token=••••&addr=http://127.0.0.1:8765/"
+    assert mask_token("no token here") == "no token here"
+
+
+def test_read_token(tmp_path):
+    assert read_token(tmp_path) is None
+    token, _ = load_or_create_token(tmp_path)
+    assert read_token(tmp_path) == token
+    (tmp_path / TOKEN_FILE_NAME).write_text("short", encoding="utf-8")
+    assert read_token(tmp_path) is None
 
 
 def test_pairing_url_with_tailscale_puts_it_first_and_keeps_the_local_address():

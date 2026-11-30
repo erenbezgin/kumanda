@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import logging
 import os
+import re
 import secrets
 import socket
 import sys
@@ -28,6 +29,15 @@ def generate_token() -> str:
 
 def _looks_like_token(value: str) -> bool:
     return len(value) >= _MIN_TOKEN_LEN and set(value) <= _TOKEN_ALPHABET
+
+
+def read_token(data_dir: Path) -> str | None:
+    """The saved token, or None when the file is missing or not a token."""
+    try:
+        value = (data_dir / TOKEN_FILE_NAME).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value if _looks_like_token(value) else None
 
 
 def load_or_create_token(data_dir: Path, *, rotate: bool = False) -> tuple[str, bool]:
@@ -105,15 +115,31 @@ def pairing_url(host: str, port: int, token: str, *, tailscale_url: str | None =
     return f"{tailscale_url}#token={token}&addr={quote(local, safe=':/[]')}"
 
 
-def print_pairing(url: str, out: TextIO | None = None) -> None:
-    out = sys.stdout if out is None else out
-    try:
-        import qrcode
+MASK = "••••"
+_TOKEN_IN_URL = re.compile(r"(token=)[^&\s]+")
 
-        qr = qrcode.QRCode(border=1)
-        qr.add_data(url)
-        qr.make(fit=True)
-        qr.print_ascii(out=out, invert=True)
-    except Exception as e:  # e.g. a console that cannot print block characters
-        log.warning("QR kod basılamadı (%s); adres aşağıda.", e)
-    print(f"Eşleştirme adresi: {url}", file=out, flush=True)
+
+def mask_token(text: str) -> str:
+    """``text`` with every ``token=<value>`` shown as ``token=••••``."""
+    return _TOKEN_IN_URL.sub(lambda m: m.group(1) + MASK, text)
+
+
+def print_pairing(url: str, out: TextIO | None = None, *, qr: bool = True, show_url: bool = False) -> None:
+    """QR code (which holds the token) and the pairing address, masked unless ``show_url``.
+
+    Only for an interactive console: never call this with output going to a log file.
+    """
+    out = sys.stdout if out is None else out
+    if qr:
+        try:
+            import qrcode
+
+            code = qrcode.QRCode(border=1)
+            code.add_data(url)
+            code.make(fit=True)
+            code.print_ascii(out=out, invert=True)
+        except Exception as e:  # e.g. a console that cannot print block characters
+            log.warning("QR kod basılamadı (%s); tam adres için --show-url.", e)
+    shown = url if show_url else mask_token(url)
+    hint = "" if show_url else "  (tam adres: --show-url)"
+    print(f"Eşleştirme adresi: {shown}{hint}", file=out, flush=True)
