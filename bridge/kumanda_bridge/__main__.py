@@ -130,6 +130,17 @@ def _rotate_token(args: argparse.Namespace) -> int:
     return 0
 
 
+def server_config(app: object, host: str, port: int, log_level: str):  # type: ignore[no-untyped-def]
+    """uvicorn settings. proxy_headers is off: by default uvicorn believes
+    X-Forwarded-For from 127.0.0.1 and replaces the client address with it,
+    and tailscale serve sends that header. The Tailscale check needs the real
+    TCP peer to find the process behind the connection."""
+    import uvicorn
+
+    return uvicorn.Config(app, host=host, port=port, log_level=log_level, ws_max_size=4 * 1024 * 1024,
+                          proxy_headers=False)
+
+
 def _autostart(args: argparse.Namespace) -> int:
     from . import autostart
     from .config import BRIDGE_DIR, ConfigError, load_config
@@ -308,8 +319,7 @@ def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, handle) -
     # No reload/workers: on Windows those switch uvicorn to a selector loop,
     # which cannot start the agent subprocesses. One server and one lifespan
     # over one or two sockets; the second one is only for tailscale serve.
-    server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, log_level=args.log_level,
-                                           ws_max_size=4 * 1024 * 1024))
+    server = uvicorn.Server(server_config(app, config.host, config.port, args.log_level))
     try:
         server.run(sockets=sockets)
     finally:
