@@ -200,7 +200,8 @@ class _SessionTile extends StatelessWidget {
       leading: AgentAvatar(session.agent, enabled: session.isOpen),
       title: Text(folderName(session.cwd)),
       subtitle: Text(
-        '$agentTitle · $stateText · ${relativeTime(session.createdAt, now)}\n${session.cwd}',
+        '${[agentTitle, if (state.sessionOptionsLabel(session).isNotEmpty) state.sessionOptionsLabel(session)].join(' · ')}'
+        ' · $stateText · ${relativeTime(session.createdAt, now)}\n${session.cwd}',
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
