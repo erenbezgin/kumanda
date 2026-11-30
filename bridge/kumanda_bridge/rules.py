@@ -247,10 +247,36 @@ def normalize_command(command: str) -> str:
     ``R`e`move-Item``, ``r^m^dir`` and ``Remove-Item –Recurse`` (en dash, which
     PowerShell accepts) all read like the plain command.
     """
-    text = command.replace("`", "").replace("^", "")
-    text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)  # en/em dashes, minus sign
-    text = text.replace('"', " ").replace("'", " ")
+    text = _unescape(command).replace('"', " ").replace("'", " ")
     return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _unescape(command: str) -> str:
+    text = command.replace("`", "").replace("^", "")
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text)  # en/em dashes, minus sign
+
+
+_QUOTED = re.compile(r'"([^"]*)"|\'([^\']*)\'')
+_ABSOLUTE_START = re.compile(r"\s*(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def quoted_absolute_paths(command: str) -> tuple[list[str], str]:
+    """Absolute paths written in quotes (they may contain spaces) and the command without them.
+
+    ``type "C:\\My Project\\a.py"`` must be checked as one path; split at the
+    space it would look like ``c:\\my`` plus a stray word. Unclosed quotes are
+    left alone, so such a command is judged as before (stricter, not looser).
+    """
+    found: list[str] = []
+
+    def take(match: re.Match[str]) -> str:
+        value = match.group(1) if match.group(1) is not None else match.group(2)
+        if not _ABSOLUTE_START.match(value):
+            return match.group(0)
+        found.append(value.strip())
+        return " "
+
+    return found, _QUOTED.sub(take, _unescape(command))
 
 
 _SEG = r"[^|;&\n]*"  # within one command of a pipeline or chain
@@ -307,6 +333,18 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
     if _ENV_PATH.search(text):
         return NEVER_OUTSIDE
     folder = normalize_path(cwd)
+    quoted, rest = quoted_absolute_paths(command)
+    for raw in quoted:
+        resolved = resolve_target(raw, cwd)
+        if resolved is None or not _inside(resolved, folder):
+            return NEVER_OUTSIDE
+        relative = os.path.relpath(resolved, folder)
+        if is_secret(relative) or is_secret(raw):
+            return NEVER_SECRET
+        if any(_windows_name(p) == ".git" for p in re.split(r"[\\/]+", relative)):
+            return NEVER_GIT_INTERNALS
+    # The remaining checks look at the command without the quoted paths just checked.
+    text = normalize_command(rest)
     for match in _ABSOLUTE_IN_COMMAND.finditer(text):
         resolved = resolve_target(match.group(0), cwd)
         if resolved is None or not _inside(resolved, folder):

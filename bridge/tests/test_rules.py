@@ -320,6 +320,41 @@ def test_absolute_paths_inside_the_folder_are_fine_in_commands(project):
     assert decide(shell("cd src && dir"), project).auto
 
 
+@pytest.fixture
+def spaced(tmp_path):
+    folder = tmp_path / "My Project"
+    (folder / "src").mkdir(parents=True)
+    (folder / ".git").mkdir()
+    (tmp_path / "My Project Old").mkdir()
+    return folder
+
+
+def test_quoted_paths_with_spaces_inside_the_folder_are_fine(spaced):
+    assert decide(shell(f'type "{spaced}\\src\\app.py"'), spaced).auto
+    assert decide(shell(f"Get-Content '{spaced}\\src\\app.py' | Select-Object -First 5"), spaced).auto
+    assert decide(shell(f'copy "{spaced}\\src\\a.py" "{spaced}\\src\\b.py"'), spaced).auto
+    assert decide(shell(f'cd "{spaced}" && dir'), spaced).auto
+
+
+@pytest.mark.parametrize("command, rule", [
+    ('type "{p} Old\\x.txt"', r.NEVER_OUTSIDE),             # a sibling sharing the name prefix
+    ('type "{p}\\..\\other.txt"', r.NEVER_OUTSIDE),
+    ('type "{p}\\src\\a.py" C:\\Windows\\win.ini', r.NEVER_OUTSIDE),  # unquoted path still checked
+    ('type "{p}\\.env"', r.NEVER_SECRET),
+    ('rmdir "{p}\\.git"', r.NEVER_GIT_INTERNALS),
+    ('Remove-Item -Recurse "{p}\\src"', r.NEVER_MASS_DELETE),
+    ('type "{p}\\src\\a.py', r.NEVER_OUTSIDE),              # unclosed quote: split, so asked
+])
+def test_quoted_paths_with_spaces_stay_fail_closed(spaced, command, rule):
+    assert decide(shell(command.format(p=spaced)), spaced) == r.Verdict(False, rule)
+
+
+def test_quoted_absolute_paths_are_taken_whole():
+    found, rest = r.quoted_absolute_paths('copy "C:\\A B\\x.py" \'D:\\c d\' "rel path" y')
+    assert found == ["C:\\A B\\x.py", "D:\\c d"]
+    assert '"rel path"' in rest and "A B" not in rest
+
+
 def test_codex_command_cwd_outside_is_caught(project, tmp_path):
     call = {"toolName": "Shell", "kind": "execute", "rawInput": {"command": "dir", "cwd": str(tmp_path / "outside")}}
     assert decide(call, project, mode="edits", agent="codex").rule == r.NEVER_OUTSIDE
