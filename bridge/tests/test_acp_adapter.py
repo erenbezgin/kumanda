@@ -252,3 +252,15 @@ def test_agy_tool_names_are_kept():
     assert convert.tool_call({"toolCallId": "c"}).get("toolName") is None
     assert antigravity_model_id("gemini-4-neon", "high") == "gemini-4-neon-high"
     assert antigravity_model_id("gpt-oss-120b-medium", None) == "gpt-oss-120b-medium"
+
+
+def test_edit_diffs_travel_as_acp_content():
+    call = convert.tool_call({"toolCallId": "c", "name": "edit_file", "kind": "edit", "title": "File app.py",
+                              "rawInput": {"Path": "C:/p/app.py", "Target": "a", "Replacement": "b"},
+                              "content": [{"type": "diff", "path": "C:/p/app.py", "oldText": "a", "newText": "b"},
+                                          {"type": "content", "content": {"type": "text", "text": "x"}}]})
+    assert call["content"] == [{"type": "diff", "path": "C:/p/app.py", "oldText": "a", "newText": "b"}]
+    assert call["rawInput"] == {"Path": "C:/p/app.py", "Target": "a", "Replacement": "b"}  # the agent's input stays
+    new_file = convert.tool_call({"toolCallId": "c", "kind": "edit",
+                                  "content": [{"type": "diff", "path": "n.txt", "oldText": None, "newText": "x"}]})
+    assert new_file["content"][0]["oldText"] is None

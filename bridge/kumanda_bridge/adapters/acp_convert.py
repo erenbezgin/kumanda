@@ -46,6 +46,17 @@ def tool_content_text(items: object) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def diff_content(items: object) -> list[dict[str, Any]]:
+    """ACP ``diff`` ToolCallContent items, kept as they are (texts shortened)."""
+    diffs = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, Mapping) and item.get("type") == "diff" and isinstance(item.get("path"), str):
+            diffs.append({"type": "diff", "path": item["path"],
+                          "oldText": s.truncate_text(str(item.get("oldText") or "")) if item.get("oldText") else None,
+                          "newText": s.truncate_text(str(item.get("newText") or ""))})
+    return diffs
+
+
 def _diff_input(items: object) -> dict[str, Any] | None:
     """An edit's diff content as rawInput the app can preview (file_path / old_string / new_string)."""
     for item in items if isinstance(items, list) else []:
@@ -70,6 +81,9 @@ def tool_call(update: Mapping[str, Any]) -> dict[str, Any]:
     }
     if isinstance(update.get("name"), str) and update["name"]:  # agy adds its tool name (write_file, ...)
         call["toolName"] = update["name"]
+    diffs = diff_content(update.get("content"))
+    if diffs:  # the app previews edits from these, whatever the agent's own input keys are
+        call["content"] = diffs
     locations = [
         {"path": loc["path"]}
         for loc in update.get("locations") or []
