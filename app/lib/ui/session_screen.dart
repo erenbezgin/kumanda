@@ -1,5 +1,8 @@
-/// One session: the live timeline, its pending approvals and the prompt box.
+/// One session: the live timeline, its pending approvals and the prompt box,
+/// and in a second tab the repository's changes (read-only git).
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +12,9 @@ import '../protocol/jsonrpc.dart';
 import '../protocol/models.dart';
 import '../state/bridge_store.dart';
 import '../state/providers.dart';
+import '../state/session_choices.dart';
 import 'format.dart';
+import 'git/changes_view.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/connection_banner.dart';
@@ -118,6 +123,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     }
   }
 
+  Future<void> _openInIde(String cwd, IdeInfo ide) async {
+    showError(context, S.openingInIde(ide.title));
+    unawaited(ref.read(sessionChoicesProvider.notifier).rememberIde(ide.id));
+    try {
+      await ref.read(bridgeStoreProvider.notifier).openInIde(cwd, ide.id);
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
   void _answer(PendingApproval approval, PermissionDecision decision, String? note) {
     if (!ref.read(bridgeStoreProvider.notifier).answer(approval, decision, note: note)) {
       showError(context, S.answerNeedsConnection);
@@ -145,6 +160,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final running = sessionState == SessionState.running;
     final open = info?.isOpen ?? false;
     final agentTitle = info == null ? '' : state.agent(info.agent)?.title ?? S.agentName(info.agent);
+    final options = info == null ? '' : state.sessionOptionsLabel(info);
+    final lastIde = ref.watch(sessionChoicesProvider.select((c) => c.value?.lastIde));
+    final ides = [...state.ides]..sort((a, b) => (b.id == lastIde ? 1 : 0) - (a.id == lastIde ? 1 : 0));
     final neighbours = info == null || !open ? const <SessionInfo>[] : state.openSessionsIn(info.cwd, except: _id);
 
     // One extra row above the oldest item for history status and "load older".
@@ -157,94 +175,134 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
       onLoadOlder: () => _ensureHistory(older: true),
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            if (info != null) ...[AgentAvatar(info.agent, size: 34, enabled: open), const SizedBox(width: 10)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(info == null ? _id : folderName(info.cwd), overflow: TextOverflow.ellipsis),
-                  Text(
-                    info == null ? '' : '$agentTitle · ${S.sessionState(sessionState.name)}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
+    final sessionTab = LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          if (neighbours.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+              child: SharedFolderWarning(
+                agents: [for (final s in neighbours) state.agent(s.agent)?.title ?? S.agentName(s.agent)],
               ),
             ),
-          ],
-        ),
-        actions: [
-          if (running && connected)
-            IconButton(tooltip: S.stop, icon: const Icon(Icons.stop_circle_outlined), onPressed: _cancel),
-          if (open)
-            PopupMenuButton<String>(
-              onSelected: (_) => _close(),
-              itemBuilder: (_) => const [PopupMenuItem(value: 'close', child: Text(S.closeSession))],
+          Expanded(
+            child: ListView.builder(
+              reverse: true, // newest at the bottom, and it stays there as events arrive
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: items.length + 1,
+              itemBuilder: (context, index) {
+                if (index == items.length) return header;
+                final item = items[items.length - 1 - index];
+                return TimelineTile(key: ValueKey(item.seq), item: item);
+              },
             ),
+          ),
+          if (approvals.isNotEmpty)
+            ConstrainedBox(
+              // Leaves room for the prompt bar, so the screen cannot overflow.
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.45),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final approval in approvals)
+                      ApprovalCard(
+                        key: ValueKey(approval.request.permissionId),
+                        request: approval.request,
+                        sent: approval.sent,
+                        enabled: connected,
+                        onAnswer: (decision, note) => _answer(approval, decision, note),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          SafeArea(
+            top: false,
+            child: open
+                ? _PromptBar(
+                    agent: agentTitle,
+                    controller: _prompt,
+                    running: running,
+                    canSend: connected && sessionState == SessionState.idle && !_sending,
+                    onSend: _send,
+                    onStop: connected ? _cancel : null,
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                  ),
+          ),
         ],
       ),
-      // LayoutBuilder: the height left once the keyboard is up, not the screen height.
-      body: LayoutBuilder(
-        builder: (context, constraints) => Column(
+    );
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: Row(
+            children: [
+              if (info != null) ...[AgentAvatar(info.agent, size: 34, enabled: open), const SizedBox(width: 10)],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(info == null ? _id : folderName(info.cwd), overflow: TextOverflow.ellipsis),
+                    Text(
+                      info == null
+                          ? ''
+                          : [
+                              agentTitle,
+                              S.sessionState(sessionState.name),
+                              if (options.isNotEmpty) options,
+                            ].join(' · '),
+                      style: theme.textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: S.tabSession),
+              Tab(text: S.tabChanges),
+            ],
+          ),
+          actions: [
+            if (info != null && ides.isNotEmpty)
+              PopupMenuButton<IdeInfo>(
+                tooltip: S.openOnPc,
+                icon: const Icon(Icons.desktop_windows_outlined),
+                enabled: connected,
+                onSelected: (ide) => _openInIde(info.cwd, ide),
+                itemBuilder: (_) => [
+                  for (final ide in ides) PopupMenuItem(value: ide, child: Text('${S.openOnPc}: ${ide.title}')),
+                ],
+              ),
+            if (running && connected)
+              IconButton(tooltip: S.stop, icon: const Icon(Icons.stop_circle_outlined), onPressed: _cancel),
+            if (open)
+              PopupMenuButton<String>(
+                onSelected: (_) => _close(),
+                itemBuilder: (_) => const [PopupMenuItem(value: 'close', child: Text(S.closeSession))],
+              ),
+          ],
+        ),
+        body: Column(
           children: [
             const ConnectionBanner(),
-            if (neighbours.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-                child: SharedFolderWarning(
-                  agents: [for (final s in neighbours) state.agent(s.agent)?.title ?? S.agentName(s.agent)],
-                ),
-              ),
             Expanded(
-              child: ListView.builder(
-                reverse: true, // newest at the bottom, and it stays there as events arrive
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                itemCount: items.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == items.length) return header;
-                  final item = items[items.length - 1 - index];
-                  return TimelineTile(key: ValueKey(item.seq), item: item);
-                },
+              child: TabBarView(
+                children: [
+                  // LayoutBuilder: the height left once the keyboard is up, not the screen height.
+                  sessionTab,
+                  if (info == null) const SizedBox.shrink() else ChangesView(path: info.cwd, sessionId: _id),
+                ],
               ),
-            ),
-            if (approvals.isNotEmpty)
-              ConstrainedBox(
-                // Leaves room for the prompt bar, so the screen cannot overflow.
-                constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.45),
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      for (final approval in approvals)
-                        ApprovalCard(
-                          key: ValueKey(approval.request.permissionId),
-                          request: approval.request,
-                          sent: approval.sent,
-                          enabled: connected,
-                          onAnswer: (decision, note) => _answer(approval, decision, note),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            SafeArea(
-              top: false,
-              child: open
-                  ? _PromptBar(
-                      agent: agentTitle,
-                      controller: _prompt,
-                      running: running,
-                      canSend: connected && sessionState == SessionState.idle && !_sending,
-                      onSend: _send,
-                      onStop: connected ? _cancel : null,
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
-                    ),
             ),
           ],
         ),
