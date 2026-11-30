@@ -209,6 +209,8 @@ class BridgeStore extends Notifier<BridgeState> {
               closeReason: closed ? update.reason : null,
             );
       sessions = {...sessions, event.sessionId: info};
+    } else if (update is ApprovalModeChanged && sessions[event.sessionId] != null) {
+      sessions = {...sessions, event.sessionId: sessions[event.sessionId]!.copyWith(approvalMode: update.mode)};
     } else if (update is PermissionResolved && approvals.containsKey(update.permissionId)) {
       approvals = {...approvals}..remove(update.permissionId);
     }
@@ -281,6 +283,15 @@ class BridgeStore extends Notifier<BridgeState> {
   }
 
   Future<void> openInIde(String path, String ide) => _client.openInIde(path, ide);
+
+  /// Changes a session's approval mode; the bridge also announces it as an event.
+  Future<void> setApprovalMode(String sessionId, String mode, {String? duration}) async {
+    final applied = await _client.setApprovalMode(sessionId, mode, duration: duration);
+    final info = state.sessions[sessionId];
+    if (info != null) {
+      state = state.copyWith(sessions: {...state.sessions, sessionId: info.copyWith(approvalMode: applied)});
+    }
+  }
 
   Future<GitStatus> gitStatus(String path) => _client.gitStatus(path);
 

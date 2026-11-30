@@ -510,6 +510,15 @@ class BridgeClient {
     return AgentsListing.fromJson(asJson(result, 'result'));
   }
 
+  /// Sets the session's approval mode (`ask`, `edits`, `all`) for `turn`, `30m` or `session`.
+  Future<ApprovalModeInfo> setApprovalMode(String sessionId, String mode, {String? duration}) async =>
+      ApprovalModeInfo.fromJson(
+        asJson(
+          await request('session/set_approval_mode', {'sessionId': sessionId, 'mode': mode, 'duration': ?duration}),
+          'result',
+        ),
+      );
+
   /// Opens [path] in the PC's [ide] (one of `initialize.ides`).
   Future<void> openInIde(String path, String ide) => request('ide/open', {'path': path, 'ide': ide});
 

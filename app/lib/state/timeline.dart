@@ -68,14 +68,17 @@ final class TurnEndItem extends TimelineItem {
   final TurnEnded end;
 }
 
-enum NoticeKind { sessionStarted, sessionClosed, agentError }
+enum NoticeKind { sessionStarted, sessionClosed, agentError, approvalMode }
 
 final class NoticeItem extends TimelineItem {
-  const NoticeItem(super.seq, super.ts, this.kind, {this.text, this.reason});
+  const NoticeItem(super.seq, super.ts, this.kind, {this.text, this.reason, this.approvalMode});
 
   final NoticeKind kind;
   final String? text;
   final String? reason;
+
+  /// For [NoticeKind.approvalMode].
+  final ApprovalModeInfo? approvalMode;
 }
 
 /// Builds the items for events sorted by `seq`.
@@ -140,6 +143,7 @@ List<TimelineItem> buildTimeline(Iterable<SessionNotification> events) {
                     locations: item.call.locations,
                     toolName: item.call.toolName,
                     parentToolCallId: item.call.parentToolCallId,
+                    diffs: item.call.diffs,
                   ),
           ),
         );
@@ -170,6 +174,9 @@ List<TimelineItem> buildTimeline(Iterable<SessionNotification> events) {
         }
       case AgentError(:final message):
         items.add(NoticeItem(event.seq, event.ts, NoticeKind.agentError, text: message));
+      case ApprovalModeChanged(:final mode, :final reason):
+        items.add(NoticeItem(event.seq, event.ts, NoticeKind.approvalMode, text: mode.mode, reason: reason,
+            approvalMode: mode));
       case UnknownUpdate():
         break;
     }

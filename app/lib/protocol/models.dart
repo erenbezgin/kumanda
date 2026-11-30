@@ -24,6 +24,32 @@ enum SessionState {
   };
 }
 
+/// A session's approval mode: `ask` (default), `edits` or `all`, and how long it lasts.
+class ApprovalModeInfo {
+  const ApprovalModeInfo({this.mode = ask, this.duration, this.expiresAt});
+
+  static const ask = 'ask';
+  static const edits = 'edits';
+  static const all = 'all';
+  static const none = ApprovalModeInfo();
+
+  factory ApprovalModeInfo.fromJson(Json? json) => json == null
+      ? none
+      : ApprovalModeInfo(
+          mode: optString(json, 'mode') ?? ask,
+          duration: optString(json, 'duration'),
+          expiresAt: optTime(json, 'expiresAt'),
+        );
+
+  final String mode;
+
+  /// `turn`, `30m` or `session`; null for `ask`.
+  final String? duration;
+  final DateTime? expiresAt;
+
+  bool get isAuto => mode != ask;
+}
+
 class SessionInfo {
   const SessionInfo({
     required this.sessionId,
@@ -37,6 +63,7 @@ class SessionInfo {
     this.backend,
     this.model,
     this.effort,
+    this.approvalMode = ApprovalModeInfo.none,
   });
 
   factory SessionInfo.fromJson(Json json) => SessionInfo(
@@ -51,6 +78,7 @@ class SessionInfo {
     backend: optString(json, 'backend'),
     model: optString(json, 'model'),
     effort: optString(json, 'effort'),
+    approvalMode: ApprovalModeInfo.fromJson(optJson(json, 'approvalMode')),
   );
 
   final String sessionId;
@@ -68,6 +96,7 @@ class SessionInfo {
   /// The chosen model, or the one the agent reported; null: the CLI's default.
   final String? model;
   final String? effort;
+  final ApprovalModeInfo approvalMode;
 
   bool get isOpen => state != SessionState.closed;
 
@@ -80,6 +109,7 @@ class SessionInfo {
     String? backend,
     String? model,
     String? effort,
+    ApprovalModeInfo? approvalMode,
   }) => SessionInfo(
     sessionId: sessionId,
     agent: agent ?? this.agent,
@@ -92,6 +122,7 @@ class SessionInfo {
     backend: backend ?? this.backend,
     model: model ?? this.model,
     effort: effort ?? this.effort,
+    approvalMode: approvalMode ?? this.approvalMode,
   );
 }
 
@@ -202,6 +233,7 @@ class AgentInfo {
     this.message = '',
     this.backends = const [],
     this.defaultBackend,
+    this.approvalModes = const [ApprovalModeInfo.ask],
   });
 
   /// Accepts the object form and, from older bridges, a bare agent id.
@@ -216,6 +248,10 @@ class AgentInfo {
       message: optString(value, 'message') ?? '',
       backends: [for (final backend in optList(value, 'backends')) ?AgentBackend.fromJson(backend)],
       defaultBackend: optString(value, 'defaultBackend'),
+      approvalModes: [
+        for (final mode in optList(value, 'approvalModes'))
+          if (mode is String) mode,
+      ].ifEmpty(const [ApprovalModeInfo.ask]),
     );
   }
 
@@ -227,6 +263,9 @@ class AgentInfo {
   final String message;
   final List<AgentBackend> backends;
   final String? defaultBackend;
+
+  /// Approval modes a session of this agent may use (Codex never gets `all`).
+  final List<String> approvalModes;
 
   bool get isAvailable => availability == AgentAvailability.available;
 
@@ -267,6 +306,7 @@ class InitializeResult {
     required this.pendingPermissions,
     required this.permissionTimeout,
     this.ides = const [],
+    this.maxApprovalMode = ApprovalModeInfo.ask,
   });
 
   factory InitializeResult.fromJson(Json json) {
@@ -278,6 +318,7 @@ class InitializeResult {
       bridgeVersion: optString(agentInfo, 'version') ?? '',
       agents: [for (final agent in optList(json, 'agents')) ?AgentInfo.fromJson(agent)],
       ides: [for (final ide in optList(json, 'ides')) ?IdeInfo.fromJson(ide)],
+      maxApprovalMode: optString(json, 'maxApprovalMode') ?? ApprovalModeInfo.ask,
       sessions: [
         for (final session in optList(json, 'sessions')) SessionInfo.fromJson(asJson(session, 'session')),
       ],
@@ -296,6 +337,7 @@ class InitializeResult {
   final String bridgeVersion;
   final List<AgentInfo> agents;
   final List<IdeInfo> ides;
+  final String maxApprovalMode;
   final List<SessionInfo> sessions;
   final int latestSeq;
 
@@ -348,6 +390,17 @@ enum ToolCallStatus {
   };
 }
 
+/// One file's change as ACP sends it with an edit: the old and new text.
+class FileDiff {
+  const FileDiff({required this.path, required this.newText, this.oldText});
+
+  final String path;
+
+  /// Null for a new file.
+  final String? oldText;
+  final String newText;
+}
+
 /// An ACP ToolCall: the `tool_call` update, and `toolCall` of an approval request.
 class ToolCall {
   const ToolCall({
@@ -359,6 +412,7 @@ class ToolCall {
     this.locations = const [],
     this.toolName,
     this.parentToolCallId,
+    this.diffs = const [],
   });
 
   factory ToolCall.fromJson(Json json) => ToolCall(
@@ -373,6 +427,15 @@ class ToolCall {
     ],
     toolName: optString(json, 'toolName'),
     parentToolCallId: optString(json, 'parentToolCallId'),
+    diffs: [
+      for (final item in optList(json, 'content'))
+        if (item is Json && item['type'] == 'diff' && item['path'] is String)
+          FileDiff(
+            path: item['path']! as String,
+            oldText: optString(item, 'oldText'),
+            newText: optString(item, 'newText') ?? '',
+          ),
+    ],
   );
 
   final String toolCallId;
@@ -383,6 +446,9 @@ class ToolCall {
   final List<String> locations;
   final String? toolName;
   final String? parentToolCallId;
+
+  /// ACP `diff` content: what an edit changes (agy, Gemini CLI).
+  final List<FileDiff> diffs;
 
   /// The tool's name when known (`Write`), otherwise its title.
   String get name => toolName ?? title;
@@ -429,6 +495,10 @@ sealed class SessionUpdate {
       'permission_requested' => PermissionRequested.fromJson(json),
       'permission_resolved' => PermissionResolved.fromJson(json),
       'agent_error' => AgentError(optString(json, 'message') ?? ''),
+      'approval_mode' => ApprovalModeChanged(
+        ApprovalModeInfo.fromJson(json),
+        reason: optString(json, 'reason'),
+      ),
       _ => UnknownUpdate(kind, json),
     };
   }
@@ -613,6 +683,7 @@ final class PermissionResolved extends SessionUpdate {
     required this.decidedBy,
     this.toolCallId,
     this.note,
+    this.reason,
   });
 
   factory PermissionResolved.fromJson(Json json) => PermissionResolved(
@@ -621,6 +692,7 @@ final class PermissionResolved extends SessionUpdate {
     decidedBy: optString(json, 'decidedBy') ?? '',
     toolCallId: optString(json, 'toolCallId'),
     note: optString(json, 'note'),
+    reason: optString(json, 'reason'),
   );
 
   final String permissionId;
@@ -633,7 +705,23 @@ final class PermissionResolved extends SessionUpdate {
   final String? toolCallId;
   final String? note;
 
+  /// Why the bridge decided by itself (with an `auto:` decision).
+  final String? reason;
+
+  /// Decided by the bridge's rules under an approval mode, not by a person.
+  bool get isAuto => decidedBy.startsWith('auto:');
+
   PermissionDecision? get decision => PermissionDecision.fromOptionId(optionId);
+}
+
+/// The session's approval mode changed (by a client, at turn end, or when its time ran out).
+final class ApprovalModeChanged extends SessionUpdate {
+  const ApprovalModeChanged(this.mode, {this.reason});
+
+  final ApprovalModeInfo mode;
+
+  /// `client`, `turn_end` or `expired`.
+  final String? reason;
 }
 
 final class AgentError extends SessionUpdate {
@@ -708,6 +796,7 @@ class PermissionRequest {
     this.blockedPath,
     this.decisionReason,
     this.agentId,
+    this.autoBlockedReason,
   });
 
   factory PermissionRequest.fromRpc(Object rpcId, Json params) => PermissionRequest(
@@ -725,6 +814,10 @@ class PermissionRequest {
     blockedPath: optString(params, 'blockedPath'),
     decisionReason: optString(params, 'decisionReason'),
     agentId: optString(params, 'agentId'),
+    autoBlockedReason: switch (optJson(params, 'autoApproval')) {
+      final auto? => optString(auto, 'reason') ?? optString(auto, 'rule'),
+      null => null,
+    },
   );
 
   /// The JSON-RPC id to answer with (the same string as [permissionId]).
@@ -739,6 +832,9 @@ class PermissionRequest {
   final String? blockedPath;
   final String? decisionReason;
   final String? agentId;
+
+  /// Why an approval mode that was on did not approve this by itself.
+  final String? autoBlockedReason;
 
   /// What to call the tool in the UI: `Write`, `Bash`, ...
   String get toolLabel => displayName ?? toolCall.name;
@@ -829,4 +925,8 @@ class SessionHistoryPage {
 
   final List<SessionNotification> events;
   final bool hasMore;
+}
+
+extension _IfEmpty<T> on List<T> {
+  List<T> ifEmpty(List<T> fallback) => isEmpty ? fallback : this;
 }

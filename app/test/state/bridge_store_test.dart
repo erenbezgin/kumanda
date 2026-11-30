@@ -71,6 +71,21 @@ void main() {
     expect(state().timeline('a').events.map((e) => e.seq), [1, 3]);
   });
 
+  test('approval mode: set from the app and followed from events', () async {
+    final socket = await welcomed(sessions: [session('a', 'idle')]);
+    final set = store().setApprovalMode('a', 'edits', duration: 'turn');
+    await settle();
+    final request = socket.lastRequest('session/set_approval_mode');
+    expect(request['params'], {'sessionId': 'a', 'mode': 'edits', 'duration': 'turn'});
+    socket.reply(request, {'mode': 'edits', 'duration': 'turn', 'expiresAt': null});
+    await set;
+    expect(state().sessions['a']!.approvalMode.mode, 'edits');
+    socket.push(stateUpdate(1, 'a', {'sessionUpdate': 'approval_mode', 'mode': 'ask', 'duration': null,
+                                     'expiresAt': null, 'reason': 'turn_end'}));
+    await settle();
+    expect(state().sessions['a']!.approvalMode.isAuto, isFalse);
+  });
+
   test('approvals: answered, confirmed by permission_resolved, dropped when stale', () async {
     final socket = await welcomed(sessions: [session('a', 'running')]);
     socket.askPermission('perm_a', sessionId: 'a');
