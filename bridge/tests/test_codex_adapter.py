@@ -184,3 +184,36 @@ def test_items_without_a_started_event_still_get_a_tool_call():
     assert [u["sessionUpdate"] for u in updates] == ["tool_call", "tool_call_update"]
     assert updates[1]["status"] == "failed"
     assert updates[1]["content"][0]["content"]["text"] == "boom\n(exit code 2)"
+
+
+def test_model_goes_to_the_thread_and_effort_to_each_turn(codex, tmp_path):
+    _make, harness, project, sent = codex
+    log = tmp_path / "client.jsonl"
+
+    async def go():
+        session = CodexSession(session_id="sess_m", cwd=str(project), command=fake_command("fake_codex.py"),
+                               broker=harness.broker, emit=harness.emit,
+                               env={**os.environ, "FAKE_CODEX_LOG": str(log)}, model="gpt-6-luna", effort="high")
+        await session.start()
+        await session.submit_prompt("merhaba")
+        await session.close()
+
+    run(go())
+    by_method = {m.get("method"): m for m in sent() if m.get("method")}
+    assert by_method["thread/start"]["params"]["model"] == "gpt-6-luna"
+    assert by_method["turn/start"]["params"]["effort"] == "high"
+
+
+def test_no_model_or_effort_leaves_codex_defaults(codex):
+    make, _harness, _project, sent = codex
+
+    async def go():
+        session = make()
+        await session.start()
+        await session.submit_prompt("merhaba")
+        await session.close()
+
+    run(go())
+    by_method = {m.get("method"): m for m in sent() if m.get("method")}
+    assert "model" not in by_method["thread/start"]["params"]
+    assert "effort" not in by_method["turn/start"]["params"]

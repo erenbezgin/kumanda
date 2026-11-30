@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from . import __version__
 from . import schema as s
 from .agents import AGENT_IDS
 from .config import Config, PathNotAllowed, list_folders
-from .errors import AgentStartError, SessionBusy, SessionClosed, SessionNotFound
+from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
 from .hub import Connection, Hub
 from .permissions import BY_CLIENT, Decision
 from .security import verify_token
@@ -69,6 +70,34 @@ def _session_id(params: dict[str, Any]) -> str:
     if not isinstance(session_id, str) or not session_id:
         raise s.RpcError(s.INVALID_PARAMS, "sessionId is required")
     return session_id
+
+
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,119}")
+# Reasoning levels the agents use (Claude, Codex, agy); each backend takes a subset.
+EFFORT_LEVELS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"})
+
+
+def _option(params: dict[str, Any], key: str) -> str | None:
+    value = params.get(key)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise s.RpcError(s.INVALID_PARAMS, f"{key} must be a string")
+    return value
+
+
+def session_options(params: dict[str, Any]) -> tuple[str | None, str | None, str | None]:
+    """``backend``, ``model`` and ``effort`` of session/new, checked.
+
+    A model id goes onto a command line (Gemini CLI's ``-m``), so it must look
+    like one: no leading dash, no spaces or shell characters.
+    """
+    backend, model, effort = _option(params, "backend"), _option(params, "model"), _option(params, "effort")
+    if model is not None and not _MODEL_ID.fullmatch(model):
+        raise s.RpcError(s.INVALID_PARAMS, f"invalid model id: {model!r}")
+    if effort is not None and effort not in EFFORT_LEVELS:
+        raise s.RpcError(s.INVALID_PARAMS, f"unknown effort {effort!r}; one of: {', '.join(sorted(EFFORT_LEVELS))}")
+    return backend, model, effort
 
 
 def _is_int(value: object, *, minimum: int, maximum: int | None = None) -> bool:
@@ -263,8 +292,12 @@ class ClientConnection:
             agent = AGENT_IDS[0]
         if agent not in AGENT_IDS:
             raise s.RpcError(s.INVALID_PARAMS, f"unknown agent {agent!r}; supported: {', '.join(AGENT_IDS)}")
+        backend, model, effort = session_options(params)
         try:
-            return await self.bridge.manager.new_session(params.get("cwd"), agent)
+            return await self.bridge.manager.new_session(params.get("cwd"), agent, backend=backend, model=model,
+                                                         effort=effort)
+        except InvalidSessionOption as e:
+            raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
         except PathNotAllowed as e:
             raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
         except AgentStartError as e:

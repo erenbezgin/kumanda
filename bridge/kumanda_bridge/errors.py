@@ -15,3 +15,7 @@ class SessionClosed(RuntimeError):
 
 class AgentStartError(RuntimeError):
     """The agent process could not be started."""
+
+
+class InvalidSessionOption(ValueError):
+    """session/new asked for a backend, model or effort the agent does not take."""

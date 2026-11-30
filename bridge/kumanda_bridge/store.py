@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS permissions (
 CREATE INDEX IF NOT EXISTS permissions_by_status ON permissions(status, created_at);
 """
 _MAX_SEQ = 2**63 - 1  # SQLite's largest integer
+# Columns added after the first release; created on open when missing.
+_SESSION_COLUMNS = {"backend": "TEXT", "model": "TEXT", "effort": "TEXT"}
+_SESSION_FIELDS = {"state", "agent_session_id", "closed_at", "close_reason", *_SESSION_COLUMNS}
 
 
 class Store:
@@ -55,21 +58,35 @@ class Store:
         if self.path != ":memory:":
             self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        existing = {row["name"] for row in self._db.execute("PRAGMA table_info(sessions)")}
+        for column, kind in _SESSION_COLUMNS.items():
+            if column not in existing:
+                self._db.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
 
     def close(self) -> None:
         self._db.close()
 
     # ------------------------------------------------------------- sessions
 
-    def create_session(self, session_id: str, agent: str, cwd: str, created_at: str) -> None:
+    def create_session(
+        self,
+        session_id: str,
+        agent: str,
+        cwd: str,
+        created_at: str,
+        *,
+        backend: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> None:
         self._db.execute(
-            "INSERT INTO sessions (id, agent, cwd, state, created_at) VALUES (?, ?, ?, 'starting', ?)",
-            (session_id, agent, cwd, created_at),
+            "INSERT INTO sessions (id, agent, cwd, state, created_at, backend, model, effort)"
+            " VALUES (?, ?, ?, 'starting', ?, ?, ?, ?)",
+            (session_id, agent, cwd, created_at, backend, model, effort),
         )
 
     def update_session(self, session_id: str, **fields: Any) -> None:
-        allowed = {"state", "agent_session_id", "closed_at", "close_reason"}
-        unknown = set(fields) - allowed
+        unknown = set(fields) - _SESSION_FIELDS
         if unknown:
             raise ValueError(f"unknown session fields: {unknown}")
         if not fields:

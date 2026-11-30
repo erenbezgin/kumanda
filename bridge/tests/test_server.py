@@ -9,7 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import kumanda_bridge.server as server_mod
 from kumanda_bridge import schema as s
-from kumanda_bridge.agents import AVAILABLE, NOT_LOGGED_IN, AgentRegistry, AgentStatus
+from kumanda_bridge.agents import AVAILABLE, NOT_LOGGED_IN, AgentRegistry, AgentStatus, Backend, agent_from_backends
 from kumanda_bridge.config import Config
 from kumanda_bridge.errors import SessionBusy
 from kumanda_bridge.hub import Hub
@@ -23,9 +23,10 @@ TOKEN = "test-token-0123456789-abcdefghijklmnopqrstuv"
 class FakeSession:
     """Echo agent: a prompt containing 'write' asks for a Write approval first."""
 
-    def __init__(self, manager, session_id, cwd, status=None):
+    def __init__(self, manager, session_id, cwd, launch=None):
         self.manager, self.session_id, self.cwd = manager, session_id, cwd
-        self.agent = status.id if status else "claude"
+        self.launch = launch
+        self.agent = launch.agent if launch else "claude"
         self.task = None
         self.busy = self.closing = self.closed = False
 
@@ -85,7 +86,7 @@ def env(tmp_path):
     (tmp_path / "outside").mkdir()
 
     @contextlib.contextmanager
-    def make(roots=(str(projects),)):
+    def make(roots=(str(projects),), agy=False):
         config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5)
         store = Store(tmp_path / "kumanda.db")
         hub = Hub()
@@ -93,6 +94,12 @@ def env(tmp_path):
             AgentStatus("claude", "Claude Code", AVAILABLE, "Hazır", ("claude.exe",)),
             AgentStatus("codex", "Codex", AVAILABLE, "Hazır", ("codex.exe",)),
             AgentStatus("gemini", "Gemini CLI", NOT_LOGGED_IN, "GEMINI_API_KEY ayarlanmamış."),
+        ] if not agy else [
+            AgentStatus("claude", "Claude Code", AVAILABLE, "Hazır", ("claude.exe",)),
+            agent_from_backends("gemini", [
+                Backend("gemini-cli", "Gemini CLI", NOT_LOGGED_IN, "GEMINI_API_KEY ayarlanmamış."),
+                Backend("antigravity", "Antigravity (agy)", AVAILABLE, "Hazır", ("agy.exe",)),
+            ]),
         ])
         manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession,
                                  registry=registry)
@@ -403,3 +410,55 @@ def test_deny_and_stop_and_close(env):
         assert (info["state"], info["closeReason"]) == ("closed", "client")
         prompt(peer, 4, sid, "after close")
         assert peer.response(4)["error"]["code"] == s.SESSION_NOT_FOUND
+
+
+def test_session_options_pick_a_backend_and_are_recorded(env):
+    make, projects, _ = env
+    with make(agy=True) as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        gemini = peer.initialize()["agents"][1]
+        assert gemini["status"] == "available" and gemini["defaultBackend"] == "antigravity"
+        assert [b["id"] for b in gemini["backends"]] == ["gemini-cli", "antigravity"]
+        peer.rpc(1, "session/new", cwd=str(projects), agent="gemini", model="gemini-4-neon", effort="high")
+        result = peer.response(1)["result"]
+        assert (result["backend"], result["model"], result["effort"]) == ("antigravity", "gemini-4-neon", "high")
+        started = next(m for m in peer.updates if m["params"]["update"].get("cwd"))["params"]["update"]
+        assert (started["backend"], started["model"], started["effort"]) == ("antigravity", "gemini-4-neon", "high")
+        peer.rpc(2, "session/list")
+        [info] = peer.response(2)["result"]["sessions"]
+        assert (info["backend"], info["model"], info["effort"]) == ("antigravity", "gemini-4-neon", "high")
+        # The named backend is used even when another one is the default; it must be able to run.
+        peer.rpc(3, "session/new", cwd=str(projects), agent="gemini", backend="gemini-cli")
+        error = peer.response(3)["error"]
+        assert error["code"] == s.AGENT_START_FAILED and "GEMINI_API_KEY" in error["message"]
+        peer.rpc(4, "session/new", cwd=str(projects), agent="gemini", backend="copilot")
+        assert peer.response(4)["error"]["code"] == s.INVALID_PARAMS
+        # A single-backend agent without options records its default backend.
+        peer.rpc(5, "session/new", cwd=str(projects), agent="claude")
+        result = peer.response(5)["result"]
+        assert (result["backend"], result["model"], result["effort"]) == ("claude-code", None, None)
+
+
+@pytest.mark.parametrize("params", [
+    {"model": "--dangerously-skip-permissions"},
+    {"model": "opus; calc"},
+    {"model": 5},
+    {"effort": "turbo"},
+    {"backend": ["antigravity"]},
+])
+def test_bad_session_options_are_invalid_params(env, params):
+    make, projects, _ = env
+    with make(agy=True) as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects), agent="gemini", **params)
+        assert peer.response(1)["error"]["code"] == s.INVALID_PARAMS
+
+
+def test_gemini_cli_takes_no_effort(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects), agent="gemini", backend="gemini-cli", effort="high")
+        assert peer.response(1)["error"]["code"] == s.INVALID_PARAMS

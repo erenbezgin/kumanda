@@ -7,12 +7,13 @@ import logging
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from . import schema as s
-from .agents import CLAUDE, CODEX, GEMINI, GEMINI_CLI, AgentRegistry, AgentStatus
+from .agents import ANTIGRAVITY, CLAUDE, CODEX_CLI, DEFAULT_BACKEND, GEMINI_CLI, AgentRegistry, Backend
 from .config import Config, resolve_session_cwd
-from .errors import AgentStartError, SessionNotFound
+from .errors import AgentStartError, InvalidSessionOption, SessionNotFound
 from .hub import Hub
 from .permissions import BY_BRIDGE_RESTART, BY_SESSION_CLOSED, PermissionBroker
 from .store import Store
@@ -39,36 +40,50 @@ class AgentSession(Protocol):
     async def close(self) -> None: ...
 
 
-SessionFactory = Callable[["SessionManager", str, str, AgentStatus], AgentSession]
+@dataclass(frozen=True)
+class Launch:
+    """What to start: the agent, the backend that runs it, and the chosen model and effort."""
+
+    agent: str
+    backend: Backend
+    model: str | None = None  # None: the backend's own default
+    effort: str | None = None
 
 
-def agent_session_factory(manager: SessionManager, session_id: str, cwd: str, status: AgentStatus) -> AgentSession:
-    """Start the adapter for ``status.id``; ``status.command`` says how to run its CLI."""
-    emit = lambda update: manager.emit(session_id, update)  # noqa: E731
-    on_agent_info = lambda info: manager.on_agent_info(session_id, info)  # noqa: E731
-    if status.id == CODEX:
+SessionFactory = Callable[["SessionManager", str, str, Launch], AgentSession]
+
+
+def agent_session_factory(manager: SessionManager, session_id: str, cwd: str, launch: Launch) -> AgentSession:
+    """Start the adapter for ``launch.backend``; its ``command`` says how to run the CLI."""
+    common: dict[str, Any] = {
+        "session_id": session_id,
+        "cwd": cwd,
+        "broker": manager.broker,
+        "emit": lambda update: manager.emit(session_id, update),
+        "on_agent_info": lambda info: manager.on_agent_info(session_id, info),
+        "model": launch.model,
+        "effort": launch.effort,
+    }
+    command = launch.backend.command
+    if launch.backend.id == CODEX_CLI:
         from .adapters.codex import CodexSession
 
-        return CodexSession(session_id=session_id, cwd=cwd, command=status.command, broker=manager.broker,
-                            emit=emit, on_agent_info=on_agent_info)
-    if status.id == GEMINI:
+        return CodexSession(command=command, **common)
+    if launch.backend.id == GEMINI_CLI:
         from .adapters.acp import GeminiSession
 
-        gemini_cli = status.backend(GEMINI_CLI)
-        command = gemini_cli.command if gemini_cli else status.command
-        return GeminiSession(session_id=session_id, cwd=cwd, command=command, broker=manager.broker,
-                             emit=emit, on_agent_info=on_agent_info)
+        return GeminiSession(command=command, **common)
+    if launch.backend.id == ANTIGRAVITY:
+        from .adapters.acp import AntigravitySession
+
+        return AntigravitySession(command=command, **common)
     from .adapters.claude import ClaudeSession
 
     return ClaudeSession(
-        session_id=session_id,
-        cwd=cwd,
-        cli_path=status.command[0] if status.command else manager.cli_path,
+        cli_path=command[0] if command else manager.cli_path,
         setting_sources=manager.config.setting_sources,
         permission_mode=manager.config.permission_mode,
-        broker=manager.broker,
-        emit=emit,
-        on_agent_info=on_agent_info,
+        **common,
     )
 
 
@@ -105,6 +120,11 @@ class SessionManager:
     def on_agent_info(self, session_id: str, info: Mapping[str, Any]) -> None:
         if info.get("agentSessionId"):
             self.store.update_session(session_id, agent_session_id=info["agentSessionId"])
+        model = info.get("model")
+        if isinstance(model, str) and model:
+            record = self.store.get_session(session_id)
+            if record is not None and not record.get("model"):  # no choice made: show what it runs
+                self.store.update_session(session_id, model=model)
 
     def recover(self) -> None:
         """At startup: whatever a previous run left open is gone."""
@@ -128,6 +148,9 @@ class SessionManager:
             "closedAt": row["closed_at"],
             "closeReason": row["close_reason"],
             "agentSessionId": row["agent_session_id"],
+            "backend": row.get("backend") or DEFAULT_BACKEND.get(row["agent"], row["agent"]),
+            "model": row.get("model"),
+            "effort": row.get("effort"),
         }
 
     def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -160,20 +183,31 @@ class SessionManager:
             extra["message"] = message
         self._set_state(session_id, s.STATE_CLOSED, **extra)
 
-    async def new_session(self, cwd: object, agent: str = CLAUDE) -> dict[str, Any]:
+    async def new_session(
+        self,
+        cwd: object,
+        agent: str = CLAUDE,
+        *,
+        backend: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> dict[str, Any]:
         real_cwd = resolve_session_cwd(cwd, self.config.allowed_roots)  # raises PathNotAllowed
         status = self.registry.get(agent, fresh=True)
         if status is None:
             raise AgentStartError(f"unknown agent: {agent}")
-        if agent == GEMINI:  # until the Antigravity adapter: only Gemini CLI
-            backend = status.backend(GEMINI_CLI)
-            if backend is not None and not backend.available:
-                raise AgentStartError(backend.message)
-        if not status.available:
-            raise AgentStartError(status.message)
+        chosen = status.backend(backend)
+        if chosen is None:
+            known = ", ".join(b.id for b in status.all_backends())
+            raise InvalidSessionOption(f"unknown backend {backend!r} for {agent}; supported: {known}")
+        if effort and chosen.id == GEMINI_CLI:
+            raise InvalidSessionOption("Gemini CLI has no effort setting")
+        if not chosen.available:
+            raise AgentStartError(chosen.message)
         session_id = f"sess_{uuid.uuid4().hex}"
-        self.store.create_session(session_id, agent, real_cwd, s.utc_now())
-        session = self._factory(self, session_id, real_cwd, status)
+        self.store.create_session(session_id, agent, real_cwd, s.utc_now(), backend=chosen.id, model=model,
+                                  effort=effort)
+        session = self._factory(self, session_id, real_cwd, Launch(agent, chosen, model, effort))
         self._sessions[session_id] = session
         try:
             await session.start()
@@ -184,9 +218,12 @@ class SessionManager:
             raise AgentStartError(str(e)) from e
         if session.task is not None:
             session.task.add_done_callback(lambda _t: self._on_runner_exit(session_id))
-        self._set_state(session_id, s.STATE_IDLE, agent=agent, cwd=real_cwd)
-        log.info("session %s (%s) started in %s", session_id, agent, real_cwd)
-        return {"sessionId": session_id, "cwd": real_cwd}
+        record = self.store.get_session(session_id) or {}
+        options = {"backend": chosen.id, "model": record.get("model"), "effort": effort}
+        self._set_state(session_id, s.STATE_IDLE, agent=agent, cwd=real_cwd, **options)
+        log.info("session %s (%s via %s, model %s, effort %s) started in %s", session_id, agent, chosen.id,
+                 options["model"] or "default", effort or "default", real_cwd)
+        return {"sessionId": session_id, "cwd": real_cwd, **options}
 
     def _on_runner_exit(self, session_id: str) -> None:
         # Runner ended without session/close (CLI crashed or exited).

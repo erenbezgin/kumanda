@@ -65,11 +65,10 @@ class CodexSession(RpcAgentSession):
         if isinstance(account, Mapping) and account.get("account") is None and account.get("requiresOpenaiAuth"):
             raise AgentStartError("codex: giriş yapılmamış; bilgisayarda 'codex login' çalıştırın")
         try:
-            started = await self.peer.request("thread/start", {
-                "cwd": self.cwd,
-                "approvalPolicy": APPROVAL_POLICY,
-                "sandbox": SANDBOX,
-            }, timeout=120)
+            params: dict[str, Any] = {"cwd": self.cwd, "approvalPolicy": APPROVAL_POLICY, "sandbox": SANDBOX}
+            if self.model:
+                params["model"] = self.model
+            started = await self.peer.request("thread/start", params, timeout=120)
         except RpcPeerError as e:
             raise AgentStartError(f"codex: {e.message}") from e
         thread = started.get("thread") if isinstance(started, Mapping) else None
@@ -84,10 +83,13 @@ class CodexSession(RpcAgentSession):
         assert self.peer is not None and self.peer.closed is not None
         self._said_this_turn = False
         try:
-            started = await self.peer.request("turn/start", {
+            params: dict[str, Any] = {
                 "threadId": self.thread_id,
                 "input": [{"type": "text", "text": text, "text_elements": []}],
-            })
+            }
+            if self.effort:  # Codex takes the reasoning effort per turn
+                params["effort"] = self.effort
+            started = await self.peer.request("turn/start", params)
         except RpcPeerError as e:
             return {"sessionUpdate": s.TURN_END, "status": s.STATUS_ERROR, "stopReason": None, "isError": True,
                     "errorMessage": s.truncate_text(e.message, 2000)}

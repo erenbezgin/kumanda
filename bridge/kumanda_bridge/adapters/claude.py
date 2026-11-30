@@ -70,8 +70,12 @@ class ClaudeSession:
         broker: PermissionBroker,
         emit: Callable[[dict[str, Any]], Any],
         on_agent_info: Callable[[Mapping[str, Any]], None] | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ):
         self.session_id = session_id
+        self.model = model  # None: the CLI's own default
+        self.effort = effort
         self.cwd = cwd
         self.cli_path = cli_path
         self.setting_sources = list(setting_sources)
@@ -109,6 +113,8 @@ class ClaudeSession:
             setting_sources=self.setting_sources,  # type: ignore[arg-type]
             system_prompt={"type": "preset", "preset": "claude_code"},
             stderr=self._on_stderr,
+            model=self.model,
+            effort=self.effort,  # type: ignore[arg-type]
         )
 
     async def _watch_spawn(self, client: ClaudeSDKClient) -> None:
