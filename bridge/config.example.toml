@@ -19,6 +19,29 @@ allowed_roots = []
 host = "127.0.0.1"
 port = 8765
 
+[tailscale]
+# Köprü --tailscale ile başlatılınca kullanılır: 'tailscale serve' köprüyü tailnet
+# içinde https://<makine>.<tailnet>.ts.net adresinde yayınlar (TLS Tailscale'den,
+# hiçbir port dışarı açılmaz). Ayrıntılar README.md'de.
+#
+# tailscale.exe'nin yolu. Boşsa PATH'te, sonra C:\Program Files\Tailscale\ içinde aranır.
+cli_path = ""
+# Tailnet'te yayınlanacak HTTPS portu: 443, 8443 ya da 10000.
+https_port = 443
+# tailscale serve'ün bağlanacağı yerel port (yalnızca 127.0.0.1). server.port'tan
+# farklı olmalı: Tailscale kimlik başlıkları YALNIZCA bu porttan gelen bağlantılarda
+# dikkate alınır.
+local_port = 8766
+# Bağlanabilecek Tailscale hesapları (Tailscale-User-Login), örn. ["ben@gmail.com"].
+# Boşsa yalnızca bu bilgisayarın giriş yaptığı Tailscale hesabı. Token yine gerekir.
+allowed_logins = []
+# local_port'a bağlananın gerçekten Tailscale servisi (tailscaled) olduğunu kontrol
+# et. Kapatmayın; yalnızca bu kontrol yanlışlıkla bağlantıları reddederse geçici
+# olarak false yapın.
+verify_peer = true
+# Tailscale henüz hazır değilse (örn. oturum açılışında) en fazla bu kadar saniye bekle.
+wait_seconds = 60
+
 [claude]
 # Claude Code CLI'ının (claude.exe) yolu. Boş bırakılırsa sırayla aranır:
 #   1) %APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe

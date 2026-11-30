@@ -35,6 +35,10 @@ BATCH_SUFFIXES = (".cmd", ".bat", ".ps1")
 MAX_FOLDER_ENTRIES = 500
 # Approval modes, least to most automatic (PLAN.md, AŞAMA 5).
 APPROVAL_MODES = ("ask", "edits", "all")
+# Ports `tailscale serve` can publish HTTPS on.
+TAILSCALE_HTTPS_PORTS = (443, 8443, 10000)
+# A Tailscale login name: an e-mail address, or e.g. "name@github".
+_LOGIN = re.compile(r"[^\s@]{1,128}@[^\s@]{1,128}")
 
 
 class ConfigError(ValueError):
@@ -65,6 +69,14 @@ class Config:
     max_approval_mode: str = "all"
     never_auto_commands: tuple[str, ...] = ()
     never_auto_paths: tuple[str, ...] = ()
+    # [tailscale]: used with --tailscale (AŞAMA 6).
+    tailscale_cli_path: str | None = None
+    tailscale_https_port: int = 443
+    tailscale_local_port: int = 8766
+    # Empty: only this computer's own Tailscale account.
+    tailscale_allowed_logins: tuple[str, ...] = ()
+    tailscale_verify_peer: bool = True
+    tailscale_wait_seconds: float = 60.0
 
 
 # --------------------------------------------------------------------------- paths
@@ -281,6 +293,13 @@ def _string(table: Mapping[str, Any], key: str, default: str) -> str:
     return value
 
 
+def _bool(table: Mapping[str, Any], key: str, default: bool) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{key} true ya da false olmalı")
+    return value
+
+
 def _string_list(table: Mapping[str, Any], key: str, default: Sequence[str]) -> list[str]:
     value = table.get(key, list(default))
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -352,6 +371,36 @@ def parse_config(
             raise ConfigError(f"approvals.never_auto_commands: geçersiz düzenli ifade {pattern!r}: {e}") from e
     never_paths = [p for p in _string_list(approvals, "never_auto_paths", []) if p.strip()]
 
+    tailscale = _table(raw, "tailscale")
+    ts_cli_path = _string(tailscale, "cli_path", "").strip() or None
+    ts_https_port = _number(tailscale, "https_port", 443, integer=True)
+    if ts_https_port not in TAILSCALE_HTTPS_PORTS:
+        raise ConfigError(
+            f"tailscale.https_port {ts_https_port} olamaz; tailscale serve yalnızca şunları kullanır: "
+            f"{', '.join(map(str, TAILSCALE_HTTPS_PORTS))}"
+        )
+    ts_local_port = _number(tailscale, "local_port", 8766, integer=True)
+    if not 1 <= ts_local_port <= 65535:
+        raise ConfigError("tailscale.local_port 1-65535 arasında olmalı")
+    if ts_local_port == port:
+        raise ConfigError(
+            f"tailscale.local_port ({ts_local_port}) server.port ile aynı olamaz: Tailscale'den gelen "
+            "bağlantılar ayrı bir porttan alınır ki kimlik başlıkları yalnızca orada dikkate alınsın"
+        )
+    logins: list[str] = []
+    for login in _string_list(tailscale, "allowed_logins", []):
+        login = login.strip()
+        if not login:
+            continue
+        if not _LOGIN.fullmatch(login):
+            raise ConfigError(f"tailscale.allowed_logins: geçersiz hesap adı {login!r} (örn. ben@gmail.com)")
+        if login.casefold() not in {x.casefold() for x in logins}:
+            logins.append(login)
+    ts_verify_peer = _bool(tailscale, "verify_peer", True)
+    ts_wait = float(_number(tailscale, "wait_seconds", 60, integer=False))
+    if ts_wait < 0:
+        raise ConfigError("tailscale.wait_seconds negatif olamaz")
+
     permissions = _table(raw, "permissions")
     timeout = float(_number(permissions, "timeout_seconds", 600, integer=False))
     if timeout <= 0:
@@ -383,6 +432,12 @@ def parse_config(
         max_approval_mode=max_mode,
         never_auto_commands=tuple(never_commands),
         never_auto_paths=tuple(never_paths),
+        tailscale_cli_path=ts_cli_path,
+        tailscale_https_port=ts_https_port,
+        tailscale_local_port=ts_local_port,
+        tailscale_allowed_logins=tuple(logins),
+        tailscale_verify_peer=ts_verify_peer,
+        tailscale_wait_seconds=ts_wait,
     )
 
 

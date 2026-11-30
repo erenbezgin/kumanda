@@ -321,3 +321,42 @@ def test_approvals_settings():
         parse_config({"approvals": {"max_mode": "yolo"}})
     with pytest.raises(ConfigError, match="düzenli ifade"):
         parse_config({"approvals": {"never_auto_commands": ["(unclosed"]}})
+
+
+# ---------------------------------------------------------------------- tailscale
+
+
+def test_tailscale_defaults():
+    config = parse_config({})
+    assert config.tailscale_https_port == 443
+    assert config.tailscale_local_port == 8766
+    assert config.tailscale_allowed_logins == ()
+    assert config.tailscale_verify_peer is True
+    assert config.tailscale_cli_path is None
+
+
+def test_tailscale_section_is_read_and_logins_deduplicated():
+    config = parse_config({"tailscale": {
+        "cli_path": " C:/ts/tailscale.exe ", "https_port": 8443, "local_port": 9000,
+        "allowed_logins": ["Ben@Gmail.com", "ben@gmail.com", " ", "esim@github"], "verify_peer": False,
+        "wait_seconds": 5,
+    }})
+    assert config.tailscale_cli_path == "C:/ts/tailscale.exe"
+    assert (config.tailscale_https_port, config.tailscale_local_port) == (8443, 9000)
+    assert config.tailscale_allowed_logins == ("Ben@Gmail.com", "esim@github")
+    assert config.tailscale_verify_peer is False
+    assert config.tailscale_wait_seconds == 5
+
+
+@pytest.mark.parametrize("tailscale, match", [
+    ({"https_port": 444}, "https_port"),
+    ({"local_port": 0}, "local_port"),
+    ({"local_port": 8765}, "aynı olamaz"),
+    ({"allowed_logins": ["no at sign"]}, "allowed_logins"),
+    ({"allowed_logins": "ben@gmail.com"}, "allowed_logins"),
+    ({"verify_peer": "yes"}, "verify_peer"),
+    ({"wait_seconds": -1}, "wait_seconds"),
+])
+def test_bad_tailscale_settings_are_refused(tailscale, match):
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"tailscale": tailscale})
