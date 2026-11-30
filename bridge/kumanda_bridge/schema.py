@@ -27,6 +27,7 @@ M_SESSION_LIST = "session/list"
 M_SESSION_HISTORY = "session/history"
 M_FOLDERS_LIST = "folders/list"
 M_AGENTS_LIST = "agents/list"
+M_IDE_OPEN = "ide/open"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"
@@ -97,6 +98,7 @@ PATH_NOT_ALLOWED = -32001
 SESSION_NOT_FOUND = -32002
 SESSION_BUSY = -32003
 AGENT_START_FAILED = -32004
+IDE_NOT_AVAILABLE = -32005
 
 MAX_TEXT_CHARS = 20_000
 

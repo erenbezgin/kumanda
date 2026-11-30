@@ -462,3 +462,18 @@ def test_gemini_cli_takes_no_effort(env):
         peer.initialize()
         peer.rpc(1, "session/new", cwd=str(projects), agent="gemini", backend="gemini-cli", effort="high")
         assert peer.response(1)["error"]["code"] == s.INVALID_PARAMS
+
+
+def test_ide_open_only_with_found_ides_and_allowed_folders(env):
+    make, projects, tmp = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        assert peer.initialize()["ides"] == []
+        peer.rpc(1, "ide/open", path=str(projects), ide="vscode")
+        assert peer.response(1)["error"]["code"] == s.IDE_NOT_AVAILABLE
+        peer.rpc(2, "ide/open", path=str(tmp / "outside"), ide="vscode")
+        assert peer.response(2)["error"]["code"] == s.PATH_NOT_ALLOWED
+        peer.rpc(3, "agents/list")
+        result = peer.response(3)["result"]
+        assert [a["id"] for a in result["agents"]] == ["claude", "codex", "gemini"] and result["ides"] == []
+        assert result["agents"][0]["backends"][0]["models"]

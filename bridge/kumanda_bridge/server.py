@@ -22,6 +22,7 @@ from .catalog import ModelCatalog, agents_json
 from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
 from .hub import Connection, Hub
+from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
 from .security import verify_token
 from .sessions import CLOSED_BRIDGE_SHUTDOWN, CLOSED_BY_CLIENT, SessionManager
@@ -55,6 +56,7 @@ class Bridge:
     hub: Hub
     manager: SessionManager
     catalog: ModelCatalog = field(default_factory=ModelCatalog)
+    ides: list[Ide] = field(default_factory=list)
 
     def agents(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """Agent statuses with each backend's models; starts fetching stale model lists."""
@@ -132,6 +134,7 @@ class ClientConnection:
             s.M_SESSION_HISTORY: self._session_history,
             s.M_FOLDERS_LIST: self._folders_list,
             s.M_AGENTS_LIST: self._agents_list,
+            s.M_IDE_OPEN: self._ide_open,
         }
 
     # ----------------------------------------------------------- transport
@@ -213,6 +216,7 @@ class ClientConnection:
                     "protocolVersion": s.PROTOCOL_VERSION,
                     "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": __version__},
                     "agents": self.bridge.agents(),
+                    "ides": [ide.to_json() for ide in self.bridge.ides],
                     "sessions": manager.list_sessions(),
                     "latestSeq": store.latest_seq(),
                     "replay": {"count": len(replay), "truncated": missed > len(replay)},
@@ -362,7 +366,18 @@ class ClientConnection:
         if params.get("refresh") is True:
             statuses = self.bridge.manager.registry.statuses(fresh=True)
             await self.bridge.catalog.refreshed([b for st in statuses for b in st.all_backends()], force=True)
-        return {"agents": self.bridge.agents(fresh=True)}
+        return {"agents": self.bridge.agents(fresh=True), "ides": [ide.to_json() for ide in self.bridge.ides]}
+
+    async def _ide_open(self, params: dict[str, Any]) -> Any:
+        try:
+            return open_in_ide(params.get("path"), params.get("ide"), roots=self.bridge.config.allowed_roots,
+                               ides=self.bridge.ides)
+        except PathNotAllowed as e:
+            raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
+        except IdeNotAvailable as e:
+            raise s.RpcError(s.IDE_NOT_AVAILABLE, str(e)) from e
+        except OSError as e:
+            raise s.RpcError(s.IDE_NOT_AVAILABLE, f"IDE başlatılamadı: {e}") from e
 
     async def _folders_list(self, params: dict[str, Any]) -> Any:
         try:

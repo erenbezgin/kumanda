@@ -49,6 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .catalog import CLI_LOADERS, ModelCatalog
     from .config import ConfigError, find_cli_path, load_config
     from .hub import Hub
+    from .ides import find_ides
     from .security import TOKEN_FILE_NAME, is_loopback_host, load_or_create_token, pairing_url, print_pairing
     from .server import Bridge, create_app
     from .sessions import SessionManager
@@ -96,7 +97,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     hub = Hub()
     manager = SessionManager(config=config, store=store, hub=hub, cli_path=cli_path, registry=registry)
     catalog = ModelCatalog(loaders=CLI_LOADERS)
-    app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager, catalog=catalog))
+    ides = find_ides()
+    for ide in ides:
+        log.info("IDE: %s (%s)", ide.title, ide.exe)
+    app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager, catalog=catalog,
+                            ides=ides))
     log.info("Test sayfası: http://%s:%s/", config.host, config.port)
     try:
         # No reload/workers: on Windows those switch uvicorn to a selector loop,
