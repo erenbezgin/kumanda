@@ -477,3 +477,41 @@ def test_ide_open_only_with_found_ides_and_allowed_folders(env):
         result = peer.response(3)["result"]
         assert [a["id"] for a in result["agents"]] == ["claude", "codex", "gemini"] and result["ides"] == []
         assert result["agents"][0]["backends"][0]["models"]
+
+
+def test_git_methods_over_the_socket(env):
+    import subprocess
+
+    from kumanda_bridge import gitview
+
+    git = gitview.find_git()
+    if git is None:
+        pytest.skip("git is not installed")
+    make, projects, tmp = env
+    app = projects / "app"
+    run = lambda *a: subprocess.run([git, "-c", "user.name=T", "-c", "user.email=t@example.invalid", *a],  # noqa: E731
+                                    cwd=app, check=True, capture_output=True)
+    run("init", "-q")
+    (app / "a.txt").write_text("a\n", encoding="utf-8")
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(app), agent="codex")
+        sid = peer.response(1)["result"]["sessionId"]
+        run("add", ".")
+        run("commit", "-q", "-m", "agent commit")
+        peer.rpc(2, "git/log", path=str(app))
+        [commit] = peer.response(2)["result"]["commits"]
+        assert commit["subject"] == "agent commit"
+        assert commit["sessions"] == [{"sessionId": sid, "agent": "codex"}]
+        peer.rpc(3, "git/status", path=str(app))
+        assert peer.response(3)["result"]["clean"] is True
+        peer.rpc(4, "git/diff", path=str(app), commit=commit["hash"])
+        diff = peer.response(4)["result"]
+        assert diff["files"][0]["path"] == "a.txt" and diff["commit"]["sessions"][0]["agent"] == "codex"
+        peer.rpc(5, "git/diff", path=str(app), commit="--help")
+        assert peer.response(5)["error"]["code"] == s.INVALID_PARAMS
+        peer.rpc(6, "git/status", path=str(tmp / "outside"))
+        assert peer.response(6)["error"]["code"] == s.PATH_NOT_ALLOWED
+        peer.rpc(7, "git/log", path=str(app), limit=0)
+        assert peer.response(7)["error"]["code"] == s.INVALID_PARAMS

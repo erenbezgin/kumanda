@@ -28,6 +28,9 @@ M_SESSION_HISTORY = "session/history"
 M_FOLDERS_LIST = "folders/list"
 M_AGENTS_LIST = "agents/list"
 M_IDE_OPEN = "ide/open"
+M_GIT_STATUS = "git/status"
+M_GIT_LOG = "git/log"
+M_GIT_DIFF = "git/diff"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"
@@ -99,6 +102,8 @@ SESSION_NOT_FOUND = -32002
 SESSION_BUSY = -32003
 AGENT_START_FAILED = -32004
 IDE_NOT_AVAILABLE = -32005
+NOT_A_REPOSITORY = -32006
+GIT_FAILED = -32007
 
 MAX_TEXT_CHARS = 20_000
 

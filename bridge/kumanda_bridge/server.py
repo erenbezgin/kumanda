@@ -21,6 +21,7 @@ from .agents import AGENT_IDS
 from .catalog import ModelCatalog, agents_json
 from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
+from . import gitview
 from .hub import Connection, Hub
 from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
@@ -135,6 +136,9 @@ class ClientConnection:
             s.M_FOLDERS_LIST: self._folders_list,
             s.M_AGENTS_LIST: self._agents_list,
             s.M_IDE_OPEN: self._ide_open,
+            s.M_GIT_STATUS: self._git_status,
+            s.M_GIT_LOG: self._git_log,
+            s.M_GIT_DIFF: self._git_diff,
         }
 
     # ----------------------------------------------------------- transport
@@ -378,6 +382,48 @@ class ClientConnection:
             raise s.RpcError(s.IDE_NOT_AVAILABLE, str(e)) from e
         except OSError as e:
             raise s.RpcError(s.IDE_NOT_AVAILABLE, f"IDE başlatılamadı: {e}") from e
+
+    async def _in_repo(self, params: dict[str, Any], view: Callable[[str, str], Any]) -> Any:
+        """Run a read-only git view for the repository at ``params.path`` in a worker thread."""
+        git = gitview.find_git()
+        if git is None:
+            raise s.RpcError(s.GIT_FAILED, "git bulunamadı (PATH'te yok)")
+        roots = self.bridge.config.allowed_roots
+
+        def work() -> Any:
+            return view(git, gitview.repo_root(git, params.get("path"), roots))
+
+        try:
+            return await asyncio.to_thread(work)
+        except PathNotAllowed as e:
+            raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
+        except gitview.NotARepository as e:
+            raise s.RpcError(s.NOT_A_REPOSITORY, str(e)) from e
+        except gitview.GitError as e:
+            raise s.RpcError(s.GIT_FAILED, str(e)) from e
+        except ValueError as e:
+            raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
+
+    async def _git_status(self, params: dict[str, Any]) -> Any:
+        return await self._in_repo(params, gitview.status)
+
+    async def _git_log(self, params: dict[str, Any]) -> Any:
+        limit = params.get("limit", gitview.LOG_DEFAULT_LIMIT)
+        skip = params.get("skip", 0)
+        if not _is_int(limit, minimum=1, maximum=gitview.LOG_MAX_LIMIT):
+            raise s.RpcError(s.INVALID_PARAMS, f"limit must be between 1 and {gitview.LOG_MAX_LIMIT}")
+        if not _is_int(skip, minimum=0):
+            raise s.RpcError(s.INVALID_PARAMS, "skip must be a non-negative integer")
+        result = await self._in_repo(params, lambda git, root: gitview.log(git, root, limit=limit, skip=skip))
+        gitview.mark_sessions(result["commits"], self.bridge.store.list_sessions(1000), result["root"])
+        return result
+
+    async def _git_diff(self, params: dict[str, Any]) -> Any:
+        commit, file = params.get("commit"), params.get("file")
+        result = await self._in_repo(params, lambda git, root: gitview.diff(git, root, commit=commit, file=file))
+        if result.get("commit"):
+            gitview.mark_sessions([result["commit"]], self.bridge.store.list_sessions(1000), result["root"])
+        return result
 
     async def _folders_list(self, params: dict[str, Any]) -> Any:
         try:
