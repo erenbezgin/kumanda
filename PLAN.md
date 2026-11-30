@@ -255,8 +255,15 @@ Her aşamanın sonunda durulur, kullanıcı onayı beklenir. Sık commit, aşama
   sahte CLI (bat) ile köprü süreci uçtan uca (serve ekleme, sahte başlıklı doğrudan
   bağlantının 403'ü, Ctrl+Break'te geri alma, zorla kapatılınca sonraki başlangıçta
   sahiplenme, `pythonw` ile penceresiz çalışma). Uygulamada adres listesi, sıralı deneme,
-  ipuçları ve kendinden imzalı sertifikanın reddi. Gerçek Tailscale ile deneme
-  kullanıcıda (geliştirme makinesinde Tailscale kurulu değildi).
+  ipuçları ve kendinden imzalı sertifikanın reddi.
+- **Gerçek Tailscale testi (1.104.7, 2026-11-30):** `adb reverse` kaldırılmışken telefon
+  `wss://<makine>.ts.net` ile bağlandı, Claude oturumunda dosya yazma onayı telefondan
+  verildi; otomatik başlatılan köprüye kendiliğinden yeniden bağlandı. Bu test iki hata
+  buldu: uvicorn `X-Forwarded-For`'a güvenip istemci adresini değiştiriyordu
+  (`proxy_headers=False`), ve serve bağlantısını servis sürecinin `tailscaled.exe` alt
+  süreci açıyor (alt süreç de kabul ediliyor).
+- **Ek:** `rotate-token` komutu (çalışan köprü yeni token'a geçip bağlantıları keser),
+  eşleştirme adresinde maskeli token (`--show-url` ile tam), log dosyasında token yok.
 
 Sonraya not: aynı klasörde çalışan agent'lar için **ayrı git worktree** desteği (her
 oturum kendi worktree'sinde, sonra birleştirme). AŞAMA 3'te yalnızca uyarı gösterilir.
