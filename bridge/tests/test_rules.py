@@ -294,6 +294,12 @@ def test_config_path_rules(project):
     ("type config\\.env.local", r.NEVER_SECRET),
     ("Get-Content id_rsa", r.NEVER_SECRET),
     ("echo hook > .git/hooks/pre-commit", r.NEVER_GIT_INTERNALS),
+    # the bare .git folder itself
+    ("mv .git x", r.NEVER_GIT_INTERNALS),
+    ("rmdir .git", r.NEVER_GIT_INTERNALS),
+    ("Remove-Item .git", r.NEVER_GIT_INTERNALS),
+    ("Remove-Item -LiteralPath '.\\.git'", r.NEVER_GIT_INTERNALS),
+    ("ren .GIT. old", r.NEVER_GIT_INTERNALS),
 ])
 def test_dangerous_commands_are_always_asked(project, command, rule):
     for mode in ("edits", "all"):
@@ -302,6 +308,10 @@ def test_dangerous_commands_are_always_asked(project, command, rule):
     # The same rule in other agents' shapes (agy's run_command, Codex's Shell).
     assert decide(shell(command, tool="run_command", key="CommandLine"), project).rule == rule
     assert decide(shell(command, tool="Shell"), project, mode="edits", agent="codex").rule == rule
+
+
+def test_a_repository_url_ending_in_dot_git_is_not_the_git_folder(project):
+    assert decide(shell("git remote -v && git log --oneline repo.git"), project).auto
 
 
 def test_absolute_paths_inside_the_folder_are_fine_in_commands(project):

@@ -322,7 +322,8 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
             resolved = resolve_target(token, cwd)
             if resolved is None or not _inside(resolved, folder):
                 return NEVER_OUTSIDE
-        if is_secret(token) or any(_windows_name(p) == ".git" for p in re.split(r"[\\/]+", token)[:-1]):
+        # Any component, the last one too: "rmdir .git" and "mv .git x" target the folder itself.
+        if is_secret(token) or any(_windows_name(p) == ".git" for p in re.split(r"[\\/]+", token)):
             return NEVER_SECRET if is_secret(token) else NEVER_GIT_INTERNALS
     return None
 
