@@ -19,6 +19,7 @@ log = logging.getLogger("kumanda_bridge")
 
 INSTALL_AUTOSTART = "install-autostart"
 UNINSTALL_AUTOSTART = "uninstall-autostart"
+ROTATE_TOKEN = "rotate-token"
 LOG_FILE_MAX_BYTES = 5 * 1024 * 1024
 
 
@@ -33,14 +34,17 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--tailscale", action="store_true",
                         help="tailscale serve ile tailnet içinde https/wss olarak yayınla (README → Tailscale)")
     parser.add_argument("--qr", action="store_true", help="eşleştirme QR kodunu tekrar göster")
+    parser.add_argument("--show-url", action="store_true",
+                        help="eşleştirme adresini token'ıyla tam yaz (varsayılan: token maskeli)")
     parser.add_argument("--rotate-token", action="store_true", help="yeni token üret (eşleşmiş cihazlar yeniden eşleşmeli)")
     parser.add_argument("--log-level", default="info", choices=["debug", "info", "warning", "error"])
     parser.add_argument("--log-file", type=Path, help="logları bu dosyaya yaz (pencere yokken kullanılır)")
     parser.add_argument("--version", action="version", version=f"kumanda-bridge {__version__}")
     parser.add_argument(
-        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART],
-        help="Windows oturumu açılınca köprüyü pencere açmadan başlatan görevi kur ya da kaldır "
-             "(verilen --config/--tailscale/--host/--port seçenekleriyle)",
+        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN],
+        help="install-autostart / uninstall-autostart: Windows oturumu açılınca köprüyü pencere açmadan "
+             "başlatan görevi kur ya da kaldır (verilen --config/--tailscale/--host/--port seçenekleriyle). "
+             "rotate-token: yeni token üret; eski token geçersiz olur, çalışan köprü bağlı cihazları keser.",
     )
     return parser.parse_args(argv)
 
@@ -76,6 +80,54 @@ def bind(host: str, port: int) -> socket.socket:
             f"{host}:{port} dinlenemiyor ({e.strerror or e}). Köprü zaten çalışıyor olabilir "
             "(otomatik başlatma görevi?) ya da port başka bir programda; portu config.toml'da değiştirin."
         ) from e
+
+
+def show_pairing(url: str, *, to_console: bool, qr: bool, show_url: bool) -> None:
+    """The pairing QR and address. The token never goes into a log file: there
+    only the masked address is written, whatever the options say."""
+    from .security import mask_token, print_pairing
+
+    if not to_console:
+        log.info("Eşleştirme adresi: %s (log dosyasına QR ve token yazılmaz; terminalde --qr / --show-url)",
+                 mask_token(url))
+        return
+    if qr:
+        print("\nTelefonu eşleştirmek için QR kodu okutun. Kod erişim token'ını içerir; paylaşmayın.\n", flush=True)
+    print_pairing(url, qr=qr, show_url=show_url)
+
+
+def _tailscale_url(config) -> str | None:  # type: ignore[no-untyped-def]
+    """This machine's tailscale serve address, without changing any serve setting."""
+    from .tailscale import TailscaleCli, TailscaleError, check_ready, find_tailscale
+
+    try:
+        status = TailscaleCli(find_tailscale(config.tailscale_cli_path)).status()
+        check_ready(status)
+    except TailscaleError as e:
+        log.warning("Tailscale adresi alınamadı, eşleştirmede yalnızca yerel adres var:\n%s", e)
+        return None
+    port = "" if config.tailscale_https_port == 443 else f":{config.tailscale_https_port}"
+    return f"https://{status.dns_name}{port}/"
+
+
+def _rotate_token(args: argparse.Namespace) -> int:
+    from .config import ConfigError, load_config
+    from .security import load_or_create_token, pairing_url
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as e:
+        log.error("%s", e)
+        return 2
+    if args.host or args.port:
+        config = dataclasses.replace(config, host=args.host or config.host, port=args.port or config.port)
+    token, _ = load_or_create_token(config.data_dir, rotate=True)
+    print("Yeni token üretildi; eski token artık geçersiz. Çalışan bir köprü birkaç saniye içinde yeni token'a "
+          "geçer ve bağlı cihazları keser. Telefonu yeniden eşleştirin.", flush=True)
+    tailscale_url = _tailscale_url(config) if args.tailscale else None
+    show_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url),
+                 to_console=args.log_file is None, qr=True, show_url=args.show_url)
+    return 0
 
 
 def _autostart(args: argparse.Namespace) -> int:
@@ -141,6 +193,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    if args.command == ROTATE_TOKEN:
+        return _rotate_token(args)
     if args.command is not None:
         return _autostart(args)
 
@@ -207,19 +261,16 @@ def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, handle) -
     from .catalog import CLI_LOADERS, ModelCatalog
     from .hub import Hub
     from .ides import find_ides
-    from .security import TOKEN_FILE_NAME, is_loopback_host, load_or_create_token, pairing_url, print_pairing
+    from .security import TOKEN_FILE_NAME, is_loopback_host, load_or_create_token, pairing_url
     from .server import Bridge, create_app
     from .sessions import SessionManager
     from .store import Store
 
     token, created = load_or_create_token(config.data_dir, rotate=args.rotate_token)
     tailscale_url = handle.https_url if handle is not None else None
-    if created or args.qr:
-        print(
-            "\nTelefonu eşleştirmek için QR kodu okutun. Kod erişim token'ını içerir; paylaşmayın.\n",
-            flush=True,
-        )
-        print_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url))
+    if created or args.qr or args.show_url:
+        show_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url),
+                     to_console=args.log_file is None, qr=created or args.qr, show_url=args.show_url)
     else:
         log.info("Token: %s (QR kodu tekrar görmek için --qr)", config.data_dir / TOKEN_FILE_NAME)
         if tailscale_url:
@@ -252,7 +303,7 @@ def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, handle) -
     for ide in ides:
         log.info("IDE: %s (%s)", ide.title, ide.exe)
     app = create_app(Bridge(config=config, token=token, store=store, hub=hub, manager=manager, catalog=catalog,
-                            ides=ides), guard)
+                            ides=ides, token_dir=config.data_dir), guard)
     log.info("Test sayfası: http://%s:%s/", config.host, config.port)
     # No reload/workers: on Windows those switch uvicorn to a selector loop,
     # which cannot start the agent subprocesses. One server and one lifespan

@@ -140,3 +140,44 @@ def test_real_task_scheduler_round_trip():
     finally:
         removed = autostart.uninstall(name)
     assert removed and not autostart.is_installed(name)
+
+
+# ---------------------------------------------------------------- rotate-token
+
+
+@pytest.fixture
+def bridge_config(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(f"[storage]\ndata_dir = '{tmp_path / 'data'}'\n", encoding="utf-8")
+    return config, tmp_path / "data"
+
+
+def test_rotate_token_command_replaces_the_token_and_never_prints_it(bridge_config, capsys):
+    from kumanda_bridge.security import load_or_create_token, read_token
+
+    config, data = bridge_config
+    old, _ = load_or_create_token(data)
+    assert cli.main(["--config", str(config), "rotate-token"]) == 0
+    new = read_token(data)
+    assert new and new != old
+    out = capsys.readouterr()
+    assert "eski token artık geçersiz" in out.out
+    assert "#token=••••" in out.out
+    assert new not in out.out + out.err and old not in out.out + out.err
+
+
+def test_rotate_token_shows_the_full_url_only_with_show_url(bridge_config, capsys):
+    from kumanda_bridge.security import read_token
+
+    config, data = bridge_config
+    assert cli.main(["--config", str(config), "--show-url", "rotate-token"]) == 0
+    assert f"#token={read_token(data)}" in capsys.readouterr().out
+
+
+def test_pairing_never_reaches_a_log_file(caplog, capsys):
+    url = "https://pc.tail1.ts.net/#token=Zm9vYmFyYmF6cXV4LTAxMjM0NTY3ODktYWJjZGVmZ2hp&addr=http://127.0.0.1:8765/"
+    with caplog.at_level("INFO"):
+        cli.show_pairing(url, to_console=False, qr=True, show_url=True)
+    out = capsys.readouterr()
+    assert "Zm9vYmFy" not in caplog.text + out.out + out.err
+    assert "#token=••••" in caplog.text
