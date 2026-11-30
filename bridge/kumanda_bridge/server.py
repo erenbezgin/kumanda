@@ -23,6 +23,7 @@ from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
 from . import gitview
 from .hub import Connection, Hub
+from .identity import TailscaleGuard, TailscaleIdentityMiddleware
 from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
 from .security import verify_token
@@ -450,7 +451,8 @@ class ClientConnection:
             raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
 
 
-def create_app(bridge: Bridge) -> FastAPI:
+def create_app(bridge: Bridge, tailscale: TailscaleGuard | None = None) -> FastAPI:
+    """The bridge's ASGI app; with ``tailscale``, connections on its port must pass that guard."""
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bridge.manager.recover()
@@ -480,4 +482,6 @@ def create_app(bridge: Bridge) -> FastAPI:
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await ClientConnection(bridge, websocket).run()
 
+    if tailscale is not None:
+        app.add_middleware(TailscaleIdentityMiddleware, guard=tailscale)
     return app

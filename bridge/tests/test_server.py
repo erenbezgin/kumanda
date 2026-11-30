@@ -13,6 +13,7 @@ from kumanda_bridge.agents import AVAILABLE, NOT_LOGGED_IN, AgentRegistry, Agent
 from kumanda_bridge.config import Config
 from kumanda_bridge.errors import SessionBusy
 from kumanda_bridge.hub import Hub
+from kumanda_bridge.identity import TailscaleGuard
 from kumanda_bridge.server import CLOSE_UNAUTHORIZED, Bridge, create_app
 from kumanda_bridge.sessions import SessionManager
 from kumanda_bridge.store import Store
@@ -90,7 +91,7 @@ def env(tmp_path):
     manager_ref = []
 
     @contextlib.contextmanager
-    def make(roots=(str(projects),), agy=False, max_mode="all"):
+    def make(roots=(str(projects),), agy=False, max_mode="all", tailscale=None):
         config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5,
                         max_approval_mode=max_mode)
         store = Store(tmp_path / "kumanda.db")
@@ -109,7 +110,7 @@ def env(tmp_path):
         manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession,
                                  registry=registry)
         manager_ref.append(manager)
-        app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager))
+        app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager), tailscale)
         try:
             with TestClient(app) as client:
                 yield client
@@ -639,3 +640,77 @@ def test_timed_mode_expires(env, monkeypatch):
         expired = peer.recv_until(lambda m: m.get("method") == "session/update"
                                   and m["params"]["update"].get("reason") == "expired")
         assert expired["params"]["update"]["mode"] == "ask"
+
+
+# ------------------------------------------------------------ tailscale serve port
+
+TS_URL = "ws://testserver:8766/ws"
+LOCAL_URL = "ws://testserver:8765/ws"
+
+
+def guard(logins=("ben@gmail.com",), peer_check=None):
+    return TailscaleGuard.create(8766, logins, peer_check)
+
+
+def test_tailscale_port_accepts_an_allowed_login_and_still_needs_the_token(env):
+    make, _, _ = env
+    with make(tailscale=guard()) as client:
+        with client.websocket_connect(TS_URL, headers={"Tailscale-User-Login": "Ben@Gmail.com"}) as ws:
+            assert Peer(ws).initialize()["protocolVersion"] == 1
+        with client.websocket_connect(TS_URL, headers={"Tailscale-User-Login": "ben@gmail.com"}) as ws:
+            ws.send_json({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": "wrong"}})
+            assert ws.receive_json()["error"]["code"] == s.AUTH_REQUIRED
+
+
+@pytest.mark.parametrize("headers", [
+    {},
+    {"Tailscale-User-Login": "baskasi@gmail.com"},
+    {"Tailscale-User-Login": ""},
+])
+def test_tailscale_port_refuses_other_or_missing_logins(env, headers):
+    make, _, _ = env
+    with make(tailscale=guard()) as client:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect(TS_URL, headers=headers):
+                pass
+        assert closed.value.code == 1008
+        page = client.get("http://testserver:8766/", headers=headers)
+        assert page.status_code == 403 and "kumanda" not in page.text
+
+
+def test_duplicate_login_headers_are_refused(env):
+    make, _, _ = env
+    with make(tailscale=guard()) as client:
+        response = client.get("http://testserver:8766/healthz",
+                              headers=[("Tailscale-User-Login", "baskasi@gmail.com"),
+                                       ("Tailscale-User-Login", "ben@gmail.com")])
+        assert response.status_code == 403
+
+
+def test_tailscale_port_refuses_connections_not_made_by_tailscaled(env):
+    make, _, _ = env
+    seen = []
+
+    def peer_check(client_port, server_port):
+        seen.append((client_port, server_port))
+        return "bağlantıyı başka bir süreç açtı"
+
+    with make(tailscale=guard(peer_check=peer_check)) as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(TS_URL, headers={"Tailscale-User-Login": "ben@gmail.com"}):
+                pass
+    assert seen == [(50000, 8766)]  # TestClient's fake client port
+
+
+def test_headers_mean_nothing_on_the_normal_port(env):
+    """A fake header on the local port neither lets anyone in nor locks anyone out."""
+    make, _, _ = env
+    calls = []
+    with make(tailscale=guard(peer_check=lambda *a: calls.append(a))) as client:
+        with client.websocket_connect(LOCAL_URL, headers={"Tailscale-User-Login": "baskasi@gmail.com"}) as ws:
+            assert Peer(ws).initialize()["protocolVersion"] == 1
+        with client.websocket_connect(LOCAL_URL, headers={"Tailscale-User-Login": "ben@gmail.com"}) as ws:
+            ws.send_json({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": "wrong"}})
+            assert ws.receive_json()["error"]["code"] == s.AUTH_REQUIRED
+        assert client.get("http://testserver:8765/healthz").status_code == 200
+    assert calls == []
