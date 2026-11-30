@@ -233,6 +233,19 @@ app-server'da `model/list` model başına `supportedReasoningEfforts` ve
 ile seçiliyor. Gemini CLI'dan giriş olmadan liste alınamıyor; köprü paket içindeki
 bilinen adları kullanıyor, effort yok, model `-m` bayrağıyla veriliyor.
 
+## 6. AŞAMA 6: Tailscale (`tailscale serve`, Windows, 1.104.7) (2026-11-30, test edildi)
+
+Gerçek Tailscale ile yapılan testte, sahte CLI ile yapılan testlerin göremediği iki hata çıktı:
+
+- **`X-Forwarded-For`:** `tailscale serve` bu başlığı gönderiyor. uvicorn varsayılan olarak
+  127.0.0.1'den gelen proxy başlıklarına güvenip `scope["client"]`'ı telefonun Tailscale
+  IP'si ve port 0 ile değiştiriyor. Bağlantının sahibi bu yüzden TCP tablosunda
+  bulunamıyor, gerçek istekler de reddediliyordu. Çözüm: `proxy_headers=False`.
+- **`tailscaled` alt süreci:** Windows'ta `Tailscale` servisi (`tailscaled.exe`) arka ucu
+  bir alt `tailscaled.exe` sürecinde çalıştırıyor. Serve bağlantısını servis PID'i değil
+  bu alt süreç açıyor. Çözüm: servis süreci ya da onun aynı exe adlı doğrudan alt süreci
+  kabul ediliyor.
+
 ## Kaynaklar
 
 - Claude Agent SDK troubleshooting: https://code.claude.com/docs/en/agent-sdk/troubleshooting
