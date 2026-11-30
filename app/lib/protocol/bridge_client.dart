@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:io' show HttpException, SocketException, WebSocketException;
 import 'dart:math' as math;
 
+import 'git_models.dart';
 import 'json.dart';
 import 'jsonrpc.dart';
 import 'models.dart';
@@ -483,13 +484,46 @@ class BridgeClient {
     return _send(conn, encodeResult(request.rpcId, permissionAnswer(decision, note: note)));
   }
 
-  Future<NewSessionResult> newSession({required String cwd, String? agent}) async {
+  /// Null [backend], [model] or [effort] leave the choice to the bridge and the agent.
+  Future<NewSessionResult> newSession({
+    required String cwd,
+    String? agent,
+    String? backend,
+    String? model,
+    String? effort,
+  }) async {
     final result = await request('session/new', {
       'cwd': cwd,
       'agent': ?agent,
+      'backend': ?backend,
+      'model': ?model,
+      'effort': ?effort,
     }, timeout: const Duration(minutes: 2));
     return NewSessionResult.fromJson(asJson(result, 'result'));
   }
+
+  /// Fresh agent statuses and IDEs; [refresh] waits for the CLIs to list their models again.
+  Future<AgentsListing> listAgents({bool refresh = false}) async {
+    final result = await request('agents/list', {
+      if (refresh) 'refresh': true,
+    }, timeout: refresh ? const Duration(minutes: 2) : null);
+    return AgentsListing.fromJson(asJson(result, 'result'));
+  }
+
+  /// Opens [path] in the PC's [ide] (one of `initialize.ides`).
+  Future<void> openInIde(String path, String ide) => request('ide/open', {'path': path, 'ide': ide});
+
+  Future<GitStatus> gitStatus(String path) async =>
+      GitStatus.fromJson(asJson(await request('git/status', {'path': path}), 'result'));
+
+  Future<GitLogPage> gitLog(String path, {int? limit, int skip = 0}) async => GitLogPage.fromJson(
+    asJson(await request('git/log', {'path': path, 'limit': ?limit, if (skip > 0) 'skip': skip}), 'result'),
+  );
+
+  /// A commit's changes, or the working tree's when [commit] is null; [file] narrows it to one file.
+  Future<GitDiff> gitDiff(String path, {String? commit, String? file}) async => GitDiff.fromJson(
+    asJson(await request('git/diff', {'path': path, 'commit': ?commit, 'file': ?file}), 'result'),
+  );
 
   /// Resolves when the turn ends (ACP). The same outcome also arrives as a
   /// `turn_end` event, which is what the UI should rely on.

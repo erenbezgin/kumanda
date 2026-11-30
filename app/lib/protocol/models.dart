@@ -34,6 +34,9 @@ class SessionInfo {
     this.closedAt,
     this.closeReason,
     this.agentSessionId,
+    this.backend,
+    this.model,
+    this.effort,
   });
 
   factory SessionInfo.fromJson(Json json) => SessionInfo(
@@ -45,6 +48,9 @@ class SessionInfo {
     closedAt: optTime(json, 'closedAt'),
     closeReason: optString(json, 'closeReason'),
     agentSessionId: optString(json, 'agentSessionId'),
+    backend: optString(json, 'backend'),
+    model: optString(json, 'model'),
+    effort: optString(json, 'effort'),
   );
 
   final String sessionId;
@@ -56,6 +62,13 @@ class SessionInfo {
   final String? closeReason;
   final String? agentSessionId;
 
+  /// The program that runs the agent (`antigravity`), when the bridge said.
+  final String? backend;
+
+  /// The chosen model, or the one the agent reported; null: the CLI's default.
+  final String? model;
+  final String? effort;
+
   bool get isOpen => state != SessionState.closed;
 
   SessionInfo copyWith({
@@ -64,6 +77,9 @@ class SessionInfo {
     SessionState? state,
     DateTime? closedAt,
     String? closeReason,
+    String? backend,
+    String? model,
+    String? effort,
   }) => SessionInfo(
     sessionId: sessionId,
     agent: agent ?? this.agent,
@@ -73,6 +89,9 @@ class SessionInfo {
     closedAt: closedAt ?? this.closedAt,
     closeReason: closeReason ?? this.closeReason,
     agentSessionId: agentSessionId,
+    backend: backend ?? this.backend,
+    model: model ?? this.model,
+    effort: effort ?? this.effort,
   );
 }
 
@@ -92,9 +111,98 @@ enum AgentAvailability {
   };
 }
 
+/// A model a backend offers (`backends[].models[]`), with the efforts it takes.
+class ModelChoice {
+  const ModelChoice({required this.id, required this.name, this.description = '', this.efforts = const [], this.defaultEffort});
+
+  static ModelChoice? fromJson(Object? value) {
+    if (value is! Json || value['id'] is! String) return null;
+    final id = value['id']! as String;
+    return ModelChoice(
+      id: id,
+      name: optString(value, 'name') ?? id,
+      description: optString(value, 'description') ?? '',
+      efforts: [for (final effort in optList(value, 'efforts')) if (effort is String) effort],
+      defaultEffort: optString(value, 'defaultEffort'),
+    );
+  }
+
+  final String id;
+  final String name;
+  final String description;
+
+  /// Reasoning levels, lowest first; empty when the model has no setting.
+  final List<String> efforts;
+  final String? defaultEffort;
+}
+
+/// One program that runs an agent (Gemini: Gemini CLI or Antigravity), and its models.
+class AgentBackend {
+  const AgentBackend({
+    required this.id,
+    required this.title,
+    required this.availability,
+    this.message = '',
+    this.models = const [],
+    this.defaultModel,
+    this.modelsFromCli = false,
+  });
+
+  static AgentBackend? fromJson(Object? value) {
+    if (value is! Json || value['id'] is! String) return null;
+    final id = value['id']! as String;
+    return AgentBackend(
+      id: id,
+      title: optString(value, 'title') ?? id,
+      availability: AgentAvailability.parse(value['status']),
+      message: optString(value, 'message') ?? '',
+      models: [for (final model in optList(value, 'models')) ?ModelChoice.fromJson(model)],
+      defaultModel: optString(value, 'defaultModel'),
+      modelsFromCli: optString(value, 'modelsSource') == 'cli',
+    );
+  }
+
+  final String id;
+  final String title;
+  final AgentAvailability availability;
+  final String message;
+  final List<ModelChoice> models;
+
+  /// The backend's own default model, when known.
+  final String? defaultModel;
+
+  /// The list came from the CLI itself rather than the bridge's known list.
+  final bool modelsFromCli;
+
+  bool get isAvailable => availability == AgentAvailability.available;
+
+  ModelChoice? model(String? id) {
+    for (final model in models) {
+      if (model.id == id) return model;
+    }
+    return null;
+  }
+
+  /// Efforts to offer for [modelId]; for the default model, those every model takes.
+  List<String> effortsFor(String? modelId) {
+    final chosen = model(modelId ?? defaultModel);
+    if (chosen != null) return chosen.efforts;
+    final withEfforts = [for (final m in models) if (m.efforts.isNotEmpty) m.efforts];
+    if (withEfforts.isEmpty || withEfforts.length != models.length) return const [];
+    return [for (final effort in withEfforts.first) if (withEfforts.every((e) => e.contains(effort))) effort];
+  }
+}
+
 /// One entry of `initialize.agents`: an agent the bridge knows and whether it can run.
 class AgentInfo {
-  const AgentInfo({required this.id, required this.title, required this.availability, this.message = ''});
+  const AgentInfo({
+    required this.id,
+    required this.title,
+    required this.availability,
+    this.message = '',
+    this.backends = const [],
+    this.defaultBackend,
+  });
 
   /// Accepts the object form and, from older bridges, a bare agent id.
   static AgentInfo? fromJson(Object? value) {
@@ -106,6 +214,8 @@ class AgentInfo {
       title: optString(value, 'title') ?? id,
       availability: AgentAvailability.parse(value['status']),
       message: optString(value, 'message') ?? '',
+      backends: [for (final backend in optList(value, 'backends')) ?AgentBackend.fromJson(backend)],
+      defaultBackend: optString(value, 'defaultBackend'),
     );
   }
 
@@ -115,8 +225,31 @@ class AgentInfo {
 
   /// Why it cannot run (or "Hazır"), in the bridge's words.
   final String message;
+  final List<AgentBackend> backends;
+  final String? defaultBackend;
 
   bool get isAvailable => availability == AgentAvailability.available;
+
+  /// The named backend, else the default one; null when the bridge lists none.
+  AgentBackend? backend([String? id]) {
+    for (final backend in backends) {
+      if (backend.id == (id ?? defaultBackend)) return backend;
+    }
+    return id == null && backends.isNotEmpty ? backends.first : null;
+  }
+}
+
+/// An IDE the bridge found on the PC (`initialize.ides`).
+class IdeInfo {
+  const IdeInfo({required this.id, required this.title});
+
+  static IdeInfo? fromJson(Object? value) {
+    if (value is! Json || value['id'] is! String) return null;
+    return IdeInfo(id: value['id']! as String, title: optString(value, 'title') ?? value['id']! as String);
+  }
+
+  final String id;
+  final String title;
 }
 
 // ---------------------------------------------------------------- initialize
@@ -133,6 +266,7 @@ class InitializeResult {
     required this.replayTruncated,
     required this.pendingPermissions,
     required this.permissionTimeout,
+    this.ides = const [],
   });
 
   factory InitializeResult.fromJson(Json json) {
@@ -143,6 +277,7 @@ class InitializeResult {
       bridgeName: optString(agentInfo, 'name') ?? 'kumanda-bridge',
       bridgeVersion: optString(agentInfo, 'version') ?? '',
       agents: [for (final agent in optList(json, 'agents')) ?AgentInfo.fromJson(agent)],
+      ides: [for (final ide in optList(json, 'ides')) ?IdeInfo.fromJson(ide)],
       sessions: [
         for (final session in optList(json, 'sessions')) SessionInfo.fromJson(asJson(session, 'session')),
       ],
@@ -160,6 +295,7 @@ class InitializeResult {
   final String bridgeName;
   final String bridgeVersion;
   final List<AgentInfo> agents;
+  final List<IdeInfo> ides;
   final List<SessionInfo> sessions;
   final int latestSeq;
 
@@ -364,7 +500,16 @@ final class ToolCallProgress extends SessionUpdate {
 }
 
 final class SessionStateChanged extends SessionUpdate {
-  const SessionStateChanged({required this.state, this.reason, this.message, this.agent, this.cwd});
+  const SessionStateChanged({
+    required this.state,
+    this.reason,
+    this.message,
+    this.agent,
+    this.cwd,
+    this.backend,
+    this.model,
+    this.effort,
+  });
 
   factory SessionStateChanged.fromJson(Json json) => SessionStateChanged(
     state: SessionState.parse(json['state']),
@@ -372,6 +517,9 @@ final class SessionStateChanged extends SessionUpdate {
     message: optString(json, 'message'),
     agent: optString(json, 'agent'),
     cwd: optString(json, 'cwd'),
+    backend: optString(json, 'backend'),
+    model: optString(json, 'model'),
+    effort: optString(json, 'effort'),
   );
 
   final SessionState state;
@@ -381,6 +529,11 @@ final class SessionStateChanged extends SessionUpdate {
   final String? message;
   final String? agent;
   final String? cwd;
+
+  /// Sent with the first `idle` of a session: what it runs.
+  final String? backend;
+  final String? model;
+  final String? effort;
 }
 
 /// `turn_end.status` and the `status` of a `session/prompt` result.
@@ -594,13 +747,34 @@ class PermissionRequest {
 // ---------------------------------------------------------- method results
 
 class NewSessionResult {
-  const NewSessionResult({required this.sessionId, required this.cwd});
+  const NewSessionResult({required this.sessionId, required this.cwd, this.backend, this.model, this.effort});
 
-  factory NewSessionResult.fromJson(Json json) =>
-      NewSessionResult(sessionId: reqString(json, 'sessionId'), cwd: optString(json, 'cwd') ?? '');
+  factory NewSessionResult.fromJson(Json json) => NewSessionResult(
+    sessionId: reqString(json, 'sessionId'),
+    cwd: optString(json, 'cwd') ?? '',
+    backend: optString(json, 'backend'),
+    model: optString(json, 'model'),
+    effort: optString(json, 'effort'),
+  );
 
   final String sessionId;
   final String cwd;
+  final String? backend;
+  final String? model;
+  final String? effort;
+}
+
+/// `agents/list` result.
+class AgentsListing {
+  const AgentsListing({required this.agents, required this.ides});
+
+  factory AgentsListing.fromJson(Json json) => AgentsListing(
+    agents: [for (final agent in optList(json, 'agents')) ?AgentInfo.fromJson(agent)],
+    ides: [for (final ide in optList(json, 'ides')) ?IdeInfo.fromJson(ide)],
+  );
+
+  final List<AgentInfo> agents;
+  final List<IdeInfo> ides;
 }
 
 class PromptResult {

@@ -19,6 +19,9 @@ abstract final class RpcErrorCode {
   static const sessionNotFound = -32002;
   static const sessionBusy = -32003;
   static const agentStartFailed = -32004;
+  static const ideNotAvailable = -32005;
+  static const notARepository = -32006;
+  static const gitFailed = -32007;
 }
 
 /// WebSocket close codes the bridge uses (SCHEMA.md §7).
