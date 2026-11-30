@@ -5,7 +5,6 @@ import 'package:kumanda/notifications/notification_controller.dart';
 import 'package:kumanda/protocol/bridge_client.dart';
 import 'package:kumanda/protocol/json.dart';
 import 'package:kumanda/protocol/models.dart';
-import 'package:kumanda/state/bridge_store.dart';
 import 'package:kumanda/state/notification_settings.dart';
 import 'package:kumanda/state/pairing_storage.dart';
 import 'package:kumanda/state/providers.dart';
