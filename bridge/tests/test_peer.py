@@ -5,7 +5,7 @@ import socket
 
 import pytest
 
-from kumanda_bridge.peer import process_info, service_peer_check, service_pid, tcp_owner_pid
+from kumanda_bridge.peer import get_extended_tcp_table, process_info, service_peer_check, service_pid, tcp_owner_pid
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows-specific")
 
@@ -59,3 +59,17 @@ def test_process_info_of_this_process():
     assert parent == os.getppid()
     assert exe.lower().startswith("python")
     assert process_info(0xFFFFFFF0) is None
+
+
+@windows_only
+def test_get_extended_tcp_table_has_an_explicit_signature():
+    import ctypes
+
+    function = get_extended_tcp_table()
+    assert function.restype is ctypes.c_ulong
+    assert function.argtypes == [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_int, ctypes.c_ulong,
+                                 ctypes.c_int, ctypes.c_ulong]
+    # Size query: no buffer, so it reports ERROR_INSUFFICIENT_BUFFER (122) and the needed size.
+    size = ctypes.c_ulong(0)
+    assert function(None, ctypes.byref(size), False, 2, 5, 0) == 122
+    assert size.value >= 4

@@ -39,16 +39,30 @@ def _port(value: int) -> int:
     return socket.ntohs(value & 0xFFFF)
 
 
+def get_extended_tcp_table():  # type: ignore[no-untyped-def]
+    """iphlpapi's GetExtendedTcpTable with its C signature declared, so ctypes
+    passes 64-bit pointers and the BOOL/enum arguments correctly:
+
+    DWORD GetExtendedTcpTable(PVOID pTcpTable, PDWORD pdwSize, BOOL bOrder,
+                              ULONG ulAf, TCP_TABLE_CLASS TableClass, ULONG Reserved);
+    """
+    function = ctypes.WinDLL("iphlpapi").GetExtendedTcpTable
+    function.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_int, ctypes.c_ulong,
+                         ctypes.c_int, ctypes.c_ulong]
+    function.restype = ctypes.c_ulong
+    return function
+
+
 def tcp_owner_pid(client_port: int, server_port: int) -> int | None:
     """PID that owns the 127.0.0.1:client_port → 127.0.0.1:server_port end of a connection."""
     if os.name != "nt":
         return None
-    iphlpapi = ctypes.WinDLL("iphlpapi")
+    get_table = get_extended_tcp_table()
     size = ctypes.c_ulong(0)
     buf = None
     for _ in range(5):  # the table can grow between the two calls
         buf = ctypes.create_string_buffer(size.value) if size.value else None
-        ret = iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, _AF_INET, _TCP_TABLE_OWNER_PID_ALL, 0)
+        ret = get_table(buf, ctypes.byref(size), False, _AF_INET, _TCP_TABLE_OWNER_PID_ALL, 0)
         if ret == 0:
             break
         if ret != _ERROR_INSUFFICIENT_BUFFER:
