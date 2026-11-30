@@ -24,19 +24,25 @@ abstract final class S {
   static const connectionHelp =
       'Köprü çalışıyor mu? USB ile bağlıysanız bilgisayarda '
       '"adb reverse tcp:8765 tcp:8765" komutunu yeniden çalıştırın.';
+  static const tailscaleHint =
+      'Telefonda Tailscale açık mı? Tailscale uygulamasında bağlı olduğunuzu ve bilgisayardakiyle '
+      'aynı hesabı kullandığınızı kontrol edin.';
+  static const tailscaleForbidden =
+      "Köprü bu Tailscale hesabına izin vermedi. Telefonda bilgisayardakiyle aynı hesapla giriş yapın "
+      "ya da hesabı config.toml'daki [tailscale] allowed_logins listesine ekleyin.";
   static const repair = 'Yeniden eşleştir';
   static String technicalDetail(String detail) => 'Ayrıntı: $detail';
 
   // ----------------------------------------------------------- pairing
   static const pairingTitle = 'Köprüye bağlan';
   static const pairingIntro =
-      'Bilgisayarınızda köprüyü başlatın (python -m kumanda_bridge) ve terminalde çıkan '
-      'QR kodu okutun. QR kodu tekrar görmek için --qr seçeneğini kullanın.';
+      'Bilgisayarınızda köprüyü başlatın (python -m kumanda_bridge, Tailscale ile --tailscale) '
+      've terminalde çıkan QR kodu okutun. QR kodu tekrar görmek için --qr seçeneğini kullanın.';
   static const scanQr = 'QR kodu okut';
   static const orTypeIt = 'ya da elle girin';
   static const addressLabel = 'Adres';
   static const addressHint = '127.0.0.1:8765';
-  static const addressHelper = 'USB ile adb reverse kullanıyorsanız 127.0.0.1:8765';
+  static const addressHelper = 'USB (adb reverse): 127.0.0.1:8765 · Tailscale: https://<makine>.<tailnet>.ts.net';
   static const tokenLabel = 'Token';
   static const tokenHelper = 'bridge/.data/token dosyasının içeriği';
   static const showToken = "Token'ı göster";
@@ -66,8 +72,10 @@ abstract final class S {
       "Bu telefondaki köprü adresi ve token silinsin mi? Tekrar bağlanmak için QR kodu yeniden okutmanız gerekir.";
   static const forget = 'Kaldır';
   static String pendingApprovals(int count) => '$count onay bekliyor';
-  static String connectedTo(String address, String version) =>
-      version.isEmpty ? 'Köprü: $address' : 'Köprü: $address · sürüm $version';
+  static String connectedTo(String address, String version, {bool tailscale = false}) {
+    final via = tailscale ? ' (Tailscale)' : '';
+    return version.isEmpty ? 'Köprü: $address$via' : 'Köprü: $address$via · sürüm $version';
+  }
 
   static String sessionState(String state) => switch (state) {
     'starting' => 'Başlıyor',

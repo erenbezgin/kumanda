@@ -64,6 +64,7 @@ class SessionsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final state = ref.watch(bridgeStoreProvider);
     final pairing = ref.watch(pairingProvider).value;
+    final status = ref.watch(bridgeStatusProvider);
     final sessions = state.sessionList;
     final active = [for (final s in sessions) if (s.isOpen) s];
     final finished = [for (final s in sessions) if (!s.isOpen) s];
@@ -108,7 +109,11 @@ class SessionsScreen extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        S.connectedTo(pairing.primary.label, state.bridgeVersion),
+                        S.connectedTo(
+                          (status.address ?? pairing.primary).label,
+                          state.bridgeVersion,
+                          tailscale: (status.address ?? pairing.primary).isTailscale,
+                        ),
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                       ),

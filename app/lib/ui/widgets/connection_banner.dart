@@ -6,7 +6,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/strings.dart';
 import '../../protocol/bridge_client.dart';
+import '../../protocol/pairing.dart';
 import '../../state/providers.dart';
+
+/// What to check while the bridge cannot be reached.
+List<String> connectionHints(BridgeStatus status, Pairing? pairing) {
+  if (status.phase != BridgePhase.waiting) return const [];
+  final error = status.error ?? '';
+  final tailscale = pairing?.hasTailscale ?? false;
+  return [
+    if (tailscale && error.contains('status code: 403')) S.tailscaleForbidden else if (tailscale) S.tailscaleHint,
+    S.connectionHelp,
+  ];
+}
 
 class ConnectionBanner extends ConsumerWidget {
   const ConnectionBanner({super.key});
@@ -14,6 +26,7 @@ class ConnectionBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(bridgeStatusProvider);
+    final hints = connectionHints(status, ref.watch(pairingProvider).value);
     if (status.phase == BridgePhase.connected || status.phase == BridgePhase.idle) {
       return const SizedBox.shrink();
     }
@@ -44,7 +57,7 @@ class ConnectionBanner extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(text, style: theme.textTheme.bodyMedium?.copyWith(color: foreground)),
-                    if (waiting) Text(S.connectionHelp, style: small),
+                    for (final hint in hints) Text(hint, style: small),
                     if (status.error case final error? when error.isNotEmpty)
                       Text(S.technicalDetail(error), style: small, maxLines: 2, overflow: TextOverflow.ellipsis),
                   ],
