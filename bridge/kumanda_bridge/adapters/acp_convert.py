@@ -68,6 +68,8 @@ def tool_call(update: Mapping[str, Any]) -> dict[str, Any]:
         "status": "pending",
         "rawInput": s.truncate_value(dict(raw_input)),
     }
+    if isinstance(update.get("name"), str) and update["name"]:  # agy adds its tool name (write_file, ...)
+        call["toolName"] = update["name"]
     locations = [
         {"path": loc["path"]}
         for loc in update.get("locations") or []

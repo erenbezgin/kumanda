@@ -1,6 +1,7 @@
-"""ACP adapter: an agent that speaks the Agent Client Protocol on stdio (``gemini --acp``).
+"""ACP adapter: agents that speak the Agent Client Protocol on stdio.
 
-The bridge is the ACP client. It advertises no file system or terminal
+Two of them: Gemini CLI (``gemini --acp``) and the Antigravity CLI
+(``agy acp``). The bridge is the ACP client. It advertises no file system or terminal
 capabilities, so the agent uses its own tools and asks for approval through
 ``session/request_permission``, which goes into the common approval flow.
 """
@@ -57,7 +58,11 @@ class AcpSession(RpcAgentSession):
         self.agent_session_id = str(created.get("sessionId")) if isinstance(created, Mapping) else None
         if not self.agent_session_id:
             raise AgentStartError(f"{self.agent}: session/new returned no sessionId")
+        await self.choose_model(created)
         self.agent_info({"agentSessionId": self.agent_session_id})
+
+    async def choose_model(self, created: Mapping[str, Any]) -> None:
+        """Apply the requested model after session/new (if the agent takes it that way)."""
 
     async def _new_session(self) -> Any:
         assert self.peer is not None
@@ -107,4 +112,41 @@ class AcpSession(RpcAgentSession):
 
 
 class GeminiSession(AcpSession):
+    """Gemini CLI: the model is a command line option; it has no effort setting."""
+
     agent = "gemini"
+
+    def peer_argv(self) -> list[str]:
+        return [*self.command, "--acp", *(["-m", self.model] if self.model else [])]
+
+
+class AntigravitySession(AcpSession):
+    """Antigravity CLI (``agy acp``).
+
+    agy's model ids carry the effort (``gemini-4-neon-high``), and
+    ``session/set_model`` sets both at once (FINDINGS.md §5).
+    """
+
+    agent = "antigravity"
+
+    def peer_argv(self) -> list[str]:
+        return [*self.command, "acp"]
+
+    async def choose_model(self, created: Mapping[str, Any]) -> None:
+        if not self.model:
+            return
+        assert self.peer is not None
+        model_id = antigravity_model_id(self.model, self.effort)
+        try:
+            await self.peer.request("session/set_model", {"sessionId": self.agent_session_id, "modelId": model_id},
+                                    timeout=60)
+        except RpcPeerError as e:
+            raise AgentStartError(f"antigravity: model {model_id!r} seçilemedi: {e.message}") from e
+        current = created.get("models") if isinstance(created, Mapping) else None
+        if isinstance(current, Mapping):
+            log.info("session %s: agy model %s -> %s", self.session_id, current.get("currentModelId"), model_id)
+
+
+def antigravity_model_id(model: str, effort: str | None) -> str:
+    """``gemini-4-neon`` + ``high`` -> ``gemini-4-neon-high`` (agy's own model ids)."""
+    return f"{model}-{effort}" if effort else model

@@ -52,8 +52,12 @@ class RpcAgentSession:
         emit: Callable[[dict[str, Any]], Any],
         on_agent_info: Callable[[Mapping[str, Any]], None] | None = None,
         env: Mapping[str, str] | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ):
         self.session_id = session_id
+        self.model = model  # None: the agent's own default
+        self.effort = effort
         self.cwd = cwd
         self.command = list(command)
         self._broker = broker

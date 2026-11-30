@@ -4,7 +4,9 @@ Prompt text picks the script:
   merhaba  chunks of a reply, a thought, a plan and an echo of the prompt
   yaz      an edit that needs approval; writes hello.txt only if allowed
   uzun     waits until the client sends session/cancel
+  model    replies with the current model and the command line arguments
 Set FAKE_ACP_NEEDS_KEY=1 to require `authenticate` before session/new.
+`session/set_model` accepts any model id except ones starting with "bad".
 """
 
 import json
@@ -49,6 +51,8 @@ def wait_for_cancel():
 
 
 cwd = Path.cwd()
+argv = sys.argv[1:]
+model = argv[argv.index("-m") + 1] if "-m" in argv else "default-model"
 authed = os.environ.get("FAKE_ACP_NEEDS_KEY") != "1"
 while True:
     message = read()
@@ -72,6 +76,12 @@ while True:
         else:
             cwd = Path(params["cwd"])
             reply(request_id, {"sessionId": SESSION})
+    elif method == "session/set_model":
+        if params.get("modelId", "").startswith("bad"):
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": "unknown model"}})
+        else:
+            model = params["modelId"]
+            reply(request_id, {})
     elif method == "session/prompt":
         text = params["prompt"][0]["text"]
         update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
@@ -112,6 +122,10 @@ while True:
                 update({"sessionUpdate": "tool_call_update", "toolCallId": "write-1", "status": "failed",
                         "content": [{"type": "content", "content": {"type": "text", "text": "rejected"}}]})
                 update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "yazmadım"}})
+            reply(request_id, {"stopReason": "end_turn"})
+        elif "model" in text:
+            update({"sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"model={model} args={' '.join(argv)}"}})
             reply(request_id, {"stopReason": "end_turn"})
         elif "uzun" in text:
             wait_for_cancel()

@@ -8,7 +8,7 @@ import pytest
 from agent_harness import Harness, fake_command
 
 from kumanda_bridge.adapters import acp_convert as convert
-from kumanda_bridge.adapters.acp import GeminiSession
+from kumanda_bridge.adapters.acp import AntigravitySession, GeminiSession, antigravity_model_id
 from kumanda_bridge.errors import AgentStartError
 from kumanda_bridge.proctree import is_process_alive
 
@@ -168,3 +168,87 @@ def test_unknown_kinds_and_bad_kind_values():
     assert convert.convert_update({"sessionUpdate": "available_commands_update"}) == []
     [call] = convert.convert_update({"sessionUpdate": "tool_call", "toolCallId": "t", "title": "x", "kind": "warp"})
     assert call["kind"] == "other" and call["status"] == "pending"
+
+
+# ---------------------------------------------------------------- models / agy
+
+
+def test_gemini_cli_gets_the_model_on_its_command_line(tmp_path):
+    harness = Harness()
+
+    async def go():
+        session = GeminiSession(session_id="sess_m", cwd=str(tmp_path), command=fake_command("fake_acp.py"),
+                                broker=harness.broker, emit=harness.emit, model="gemini-3.5-flash")
+        await session.start()
+        await session.submit_prompt("hangi model")
+        await session.close()
+
+    run(go())
+    assert harness.of_kind("agent_message_chunk")[-1]["content"]["text"] == "model=gemini-3.5-flash args=--acp -m gemini-3.5-flash"
+
+
+def make_agy(tmp_path, harness, **options):
+    return AntigravitySession(session_id="sess_agy", cwd=str(tmp_path), command=fake_command("fake_acp.py"),
+                              broker=harness.broker, emit=harness.emit, **options)
+
+
+def test_antigravity_runs_agy_acp_and_sets_model_with_effort(tmp_path):
+    harness = Harness()
+
+    async def go():
+        session = make_agy(tmp_path, harness, model="gemini-4-neon", effort="low")
+        await session.start()
+        await session.submit_prompt("hangi model")
+        await session.close()
+
+    run(go())
+    assert harness.of_kind("agent_message_chunk")[-1]["content"]["text"] == "model=gemini-4-neon-low args=acp"
+
+
+def test_antigravity_without_a_model_keeps_its_default(tmp_path):
+    harness = Harness()
+
+    async def go():
+        session = make_agy(tmp_path, harness)
+        await session.start()
+        await session.submit_prompt("hangi model")
+        await session.close()
+
+    run(go())
+    assert harness.of_kind("agent_message_chunk")[-1]["content"]["text"] == "model=default-model args=acp"
+
+
+def test_antigravity_unknown_model_is_a_start_error(tmp_path):
+    harness = Harness()
+
+    async def go():
+        with pytest.raises(AgentStartError, match="seçilemedi"):
+            await make_agy(tmp_path, harness, model="bad-model").start()
+
+    run(go())
+
+
+def test_antigravity_approvals_use_the_common_flow(tmp_path):
+    harness = Harness()
+
+    async def go():
+        session = make_agy(tmp_path, harness)
+        await session.start()
+        turn = session.submit_prompt("dosya yaz")
+        await harness.answer("allow")
+        end = await turn
+        await session.close()
+        return end
+
+    assert run(go())["status"] == "completed"
+    assert (tmp_path / "hello.txt").read_text(encoding="utf-8") == "selam"
+
+
+def test_agy_tool_names_are_kept():
+    [call] = convert.convert_update({"sessionUpdate": "tool_call", "toolCallId": "c", "name": "run_command",
+                                     "title": "Get-ChildItem", "kind": "execute", "status": "in_progress",
+                                     "rawInput": {"CommandLine": "Get-ChildItem"}})
+    assert call["toolName"] == "run_command" and call["status"] == "in_progress"
+    assert convert.tool_call({"toolCallId": "c"}).get("toolName") is None
+    assert antigravity_model_id("gemini-4-neon", "high") == "gemini-4-neon-high"
+    assert antigravity_model_id("gpt-oss-120b-medium", None) == "gpt-oss-120b-medium"
