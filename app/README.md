@@ -24,8 +24,15 @@ Flutter uygulaması:
   dosya sayısı, +/-; sayfalı) ve renkli, satır numaralı diff. Bir oturum sırasında
   atılan commit'ler o oturumun agent ikonuyla, bu oturumunkiler "bu oturum" ile
   işaretlenir. Turn bitince sekme kendini yeniler; aşağı çekerek de yenilenir.
-- **Onay kartı:** araç adı ve ne yapacağı, kalan süre sayacı, **Onayla** /
-  **Reddet** (isteğe bağlı not Claude'a iletilir) / **Reddet ve durdur**.
+- **Onay kartı:** araç adı ve ne yapacağı (düzenlemelerde her agent için aynı renkli
+  diff), kalan süre sayacı, **Onayla** / **Reddet** (isteğe bağlı not agent'a iletilir) /
+  **Reddet ve durdur**. Butonlar kartın altında sabittir, içerik ayrı kayar. Birden fazla
+  onay bekliyorsa en eskisi gösterilir, kaç tane daha olduğu yazar.
+- **Onay modu:** oturum ekranında her zaman görünen şerit. Dokununca "Her şeyi sor" /
+  "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla" ve süre (bu turn, 30 dk,
+  oturum) seçilir; otomatik moddayken şerit renklenir, kalan süreyi gösterir ve tek
+  dokunuşla "Her şeyi sor"a döner. Otomatik onaylanan araçlar zaman çizelgesinde
+  "Otomatik" rozetiyle, mod açıkken yine de sorulanlar kartta nedeniyle görünür.
 - **Bağlantı:** koparsa kendiliğinden yeniden bağlanır, kaldığı `seq`'ten devam eder,
   bekleyen onayları köprüden yeniden alır. Uygulama öne gelince hemen yeniden dener.
 
@@ -126,6 +133,7 @@ flutter test
 | `test/state/session_choices_test.dart` | Seçimlerin hatırlanması ve artık sunulmayan seçimlerin varsayılana dönmesi |
 | `test/widgets/session_options_test.dart` | Seçenek formu: CLI değiştirme, model ve effort, IDE |
 | `test/widgets/changes_view_test.dart` | Diff görüntüleyici, Değişiklikler sekmesi, repo olmayan klasör |
+| `test/widgets/approval_mode_test.dart` | Düzenleme önizlemeleri (Claude, Codex, agy), mod şeridi ve seçici, otomatik karar rozeti |
 
 ## Kod yapısı
 
