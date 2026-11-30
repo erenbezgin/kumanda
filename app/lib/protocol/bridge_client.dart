@@ -36,7 +36,7 @@ enum BridgePhase {
 }
 
 class BridgeStatus {
-  const BridgeStatus(this.phase, {this.attempt = 0, this.retryAt, this.error});
+  const BridgeStatus(this.phase, {this.attempt = 0, this.retryAt, this.error, this.address});
 
   static const idle = BridgeStatus(BridgePhase.idle);
 
@@ -48,6 +48,9 @@ class BridgeStatus {
 
   /// Technical detail of the last failure, for display.
   final String? error;
+
+  /// The address in use while connected.
+  final BridgeAddress? address;
 
   bool get isConnected => phase == BridgePhase.connected;
 }
@@ -104,10 +107,11 @@ enum _Outcome { failed, lost, authFailed, restart }
 
 /// State of one WebSocket connection; a reconnect gets a new one.
 class _Connection {
-  _Connection(this.socket, this.generation);
+  _Connection(this.socket, this.generation, this.address);
 
   final BridgeSocket socket;
   final int generation;
+  final BridgeAddress address;
   Object? initId;
   bool ready = false;
   bool authRejected = false;
@@ -243,19 +247,31 @@ class BridgeClient {
     }
   }
 
-  Future<_Outcome> _connectOnce(Pairing pairing, int generation) async {
-    final BridgeSocket socket;
-    try {
-      socket = await _connector(pairing.webSocketUri);
-    } catch (e) {
-      _lastError = _describe(e);
-      return _Outcome.failed;
+  /// Opens a socket to the first of the pairing's addresses that answers, in
+  /// their order (Tailscale first, then local). Null when none did.
+  Future<(BridgeSocket, BridgeAddress)?> _open(Pairing pairing, int generation) async {
+    final failures = <String>[];
+    for (final address in pairing.addresses) {
+      if (!_isCurrent(generation)) return null;
+      try {
+        return (await _connector(address.webSocketUri), address);
+      } catch (e) {
+        failures.add(pairing.addresses.length == 1 ? _describe(e) : '${address.label}: ${_describe(e)}');
+      }
     }
+    _lastError = failures.join(' · ');
+    return null;
+  }
+
+  Future<_Outcome> _connectOnce(Pairing pairing, int generation) async {
+    final opened = await _open(pairing, generation);
+    if (opened == null) return _Outcome.failed;
+    final (socket, address) = opened;
     if (!_isCurrent(generation)) {
       unawaited(socket.close());
       return _Outcome.failed;
     }
-    final conn = _Connection(socket, generation);
+    final conn = _Connection(socket, generation, address);
     _current = conn;
     final done = Completer<void>();
     final subscription = socket.messages.listen(
@@ -412,7 +428,7 @@ class BridgeClient {
     conn.replayLeft = result.replayCount;
     conn.resendLeft = result.pendingPermissions;
     _lastError = null;
-    _setStatus(const BridgeStatus(BridgePhase.connected));
+    _setStatus(BridgeStatus(BridgePhase.connected, address: conn.address));
     _emit(BridgeConnected(result));
     if (conn.resendLeft == 0) _emit(const PendingPermissionsSynced({}));
   }

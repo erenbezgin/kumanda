@@ -246,4 +246,60 @@ void main() {
     expect(client.lastSeq, isNull);
     expect(bridge.sockets, hasLength(1));
   });
+
+  group('several addresses', () {
+    test('tries the Tailscale address first and uses it when it answers', () async {
+      client.connect(tailscalePairing);
+      await settle();
+      expect(bridge.attempts.map((u) => u.toString()), ['wss://pc.tail1234.ts.net/ws']);
+      bridge.sockets.single.welcome();
+      await settle();
+      expect(client.status.address, tailscalePairing.addresses.first);
+    });
+
+    test('falls back to the local address when Tailscale does not answer', () async {
+      bridge.unreachable.add('pc.tail1234.ts.net');
+      client.connect(tailscalePairing);
+      await settle();
+      expect(bridge.attempts.map((u) => u.toString()), ['wss://pc.tail1234.ts.net/ws', 'ws://127.0.0.1:8765/ws']);
+      bridge.sockets.single.welcome();
+      await settle();
+      expect(client.status.phase, BridgePhase.connected);
+      expect(client.status.address, tailscalePairing.addresses.last);
+    });
+
+    test('when none answers, waits and starts again from the first', () async {
+      bridge.unreachable.addAll(['pc.tail1234.ts.net', '127.0.0.1']);
+      client = BridgeClient(connector: bridge.connect, backoff: const [Duration(hours: 1)]);
+      client.connect(tailscalePairing);
+      await settle();
+      expect(client.status.phase, BridgePhase.waiting);
+      expect(client.status.error, contains('https://pc.tail1234.ts.net: '));
+      expect(client.status.error, contains('127.0.0.1:8765: '));
+      expect(bridge.attempts, hasLength(2));
+
+      bridge.unreachable.clear();
+      client.retryNow();
+      await settle();
+      expect(bridge.attempts.map((u) => u.host).toList(), ['pc.tail1234.ts.net', '127.0.0.1', 'pc.tail1234.ts.net']);
+      bridge.sockets.single.welcome();
+      await settle();
+      expect(client.status.address?.isTailscale, isTrue);
+    });
+
+    test('a token refusal is final; the other address has the same token', () async {
+      client.connect(tailscalePairing);
+      await settle();
+      final socket = bridge.sockets.single;
+      socket.push({
+        'jsonrpc': '2.0',
+        'id': socket.initialize['id'],
+        'error': {'code': -32000, 'message': 'send initialize with a valid token first'},
+      });
+      socket.drop(4401);
+      await settle();
+      expect(client.status.phase, BridgePhase.authFailed);
+      expect(bridge.attempts, hasLength(1));
+    });
+  });
 }

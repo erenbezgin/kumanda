@@ -111,13 +111,17 @@ class FakeSocket implements BridgeSocket {
   });
 }
 
-/// Hands out a new [FakeSocket] per connection attempt, or fails while [refuse] is set.
+/// Hands out a new [FakeSocket] per connection attempt, or fails while [refuse]
+/// is set or for hosts in [unreachable].
 class FakeBridge {
   final List<FakeSocket> sockets = [];
+  final List<Uri> attempts = [];
+  final Set<String> unreachable = {};
   bool refuse = false;
 
   Future<BridgeSocket> connect(Uri uri) async {
-    if (refuse) throw StateError('connection refused');
+    attempts.add(uri);
+    if (refuse || unreachable.contains(uri.host)) throw StateError('connection refused');
     final socket = FakeSocket();
     sockets.add(socket);
     return socket;
