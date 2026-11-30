@@ -109,12 +109,44 @@ oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmed
   Emülatörde gerçek Codex: agent seçimi, paylaşılan klasör uyarısı, Shell onay kartı,
   onaylayınca dosyanın yazılması.
 
+## AŞAMA 4 — ANTIGRAVITY, OTURUM SEÇENEKLERİ, GIT EKRANI (uygulandı, telefonda deneme bekliyor)
+
+- **Antigravity (`agy`) keşfi** (FINDINGS.md §5): `agy acp` yerleşik ACP sunucusu;
+  Google hesabıyla giriş çalışıyor (belirteç Windows Kimlik Bilgisi Yöneticisi'nde,
+  `gemini:antigravity`); TTY'siz asılma (#318) 1.5.20'de yok, ConPTY gerekmedi.
+  Dikkat: agy `%TEMP%` altındaki klasörlerde dosya yazmalarını sormuyor.
+- **Adapter:** `agy acp` Gemini ile aynı ACP katmanında; model+effort
+  `session/set_model` ile (`gemini-3.8-flash-low`). Durum: kurulu mu, kimlik bilgisi
+  var mı (süreç başlatmadan).
+- **Backend'ler:** agent = model ailesi, backend = onu çalıştıran CLI.
+  `initialize.agents[].backends` (durum, mesaj, modeller); Gemini'nin iki backend'i var.
+  `session/new` → `backend`, `model`, `effort`; seçim oturum kaydında (SQLite'a yeni
+  sütunlar) ve `session_state`'te.
+- **Modeller:** Claude CLI'ın initialize cevabı, `codex app-server` `model/list`,
+  `agy models`; Gemini CLI için bilinen liste. Arka planda alınır, 10 dk saklanır;
+  `agents/list {refresh}` yeniden sorar.
+- **IDE:** VS Code, Antigravity IDE, Cursor sabit yollardan bulunur; `ide/open`
+  yalnızca `allowed_roots` içindeki klasörü, bulunan IDE exe'siyle, shell'siz ve ayrık
+  süreç olarak açar.
+- **Git:** `git/status`, `git/log`, `git/diff`; repo ve kökü `allowed_roots` içinde,
+  git shell'siz argüman listesiyle, harici diff/textconv/fsmonitor/pager kapalı,
+  çıktılar kırpılır. Commit'ler zaman aralığına göre oturumlarla eşleştirilir.
+- **Uygulama:** yeni oturumda Seçenekler (CLI, model, effort, başlarken IDE), agent
+  başına son seçimin hatırlanması, oturum başlığında seçimler, "PC'de aç", oturumda
+  "Değişiklikler" sekmesi (commit'lenmemiş değişiklikler, commit listesi, renkli diff).
+- **Testler:** köprüde 206 test (sahte ACP agent'ıyla agy, gerçek geçici repolarla
+  git, IDE başlatma, model listeleri); uygulamada 112 test. Gerçek agent'larla duman
+  testi: agy (Gemini 3.8 Flash/low), Claude (haiku/low), Codex (gpt-6-luna/low) geçti.
+  Emülatörde gerçek agy ile: seçenekler, VS Code'da açılma, düzenleme ve komut onayları,
+  agy'nin attığı commit'in "bu oturum" ile işaretlenmesi, commit ve dosya diff'i,
+  seçimlerin hatırlanması, oturumu kapatınca `agy acp` sürecinin sonlanması.
+
 ## Yol haritası
 
 | Aşama | Kapsam |
 |---|---|
 | **AŞAMA 3 — Çoklu agent** (uygulandı) | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
-| **AŞAMA 4 — Antigravity, oturum seçenekleri, Git ekranı** | Antigravity CLI (`agy`) adapter'ı; yeni oturumda aynı aile için CLI seçimi (Gemini: `gemini` ya da `agy`), model ve effort seçimi, IDE'de açma (`ide/open`); salt okunur Git ekranı (`git/status`, `git/log`, `git/diff`) ve uygulamada "Değişiklikler" sekmesi. |
+| **AŞAMA 4 — Antigravity, oturum seçenekleri, Git ekranı** (uygulandı) | Antigravity CLI (`agy`) adapter'ı; yeni oturumda aynı aile için CLI seçimi (Gemini: `gemini` ya da `agy`), model ve effort seçimi, IDE'de açma (`ide/open`); salt okunur Git ekranı (`git/status`, `git/log`, `git/diff`) ve uygulamada "Değişiklikler" sekmesi. |
 | **AŞAMA 5 — Onay modları** | Oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla", isteğe bağlı süreyle; köprü tarafında tek kural motoru ve hiçbir modda otomatik geçmeyen kurallar (aşağıda). |
 | **AŞAMA 6 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
 | **AŞAMA 7 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
