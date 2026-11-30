@@ -1,7 +1,8 @@
 # kumanda uygulaması (Android)
 
 Bilgisayarınızdaki [köprüye](../bridge/README.md) bağlanıp AI kodlama agent'larını
-(**Claude Code**, **Codex**, **Gemini CLI**) telefondan yöneten Flutter uygulaması:
+(**Claude Code**, **Codex**, **Gemini** — Gemini CLI ya da Antigravity `agy`) telefondan yöneten
+Flutter uygulaması:
 
 - **Eşleştirme:** köprünün terminalde bastığı QR kodu okutun ya da adres ve token'ı
   elle girin. Token telefonda `flutter_secure_storage` ile (Android Keystore) saklanır.
@@ -9,8 +10,20 @@ Bilgisayarınızdaki [köprüye](../bridge/README.md) bağlanıp AI kodlama agen
   agent'ın ikonu ve adı. Yeni oturumda agent'ı (köprünün çalıştıramadıkları gri ve
   nedeniyle) ve köprünün `allowed_roots` klasörleri içinden bir klasör seçersiniz.
   Aynı klasörde başka agent'lar çalışıyorsa uyarı gösterilir.
+- **Oturum seçenekleri:** yeni oturumda **Seçenekler** satırından agent'ı çalıştıran CLI
+  (Gemini: Gemini CLI ya da Antigravity), model, effort (düşünme seviyesi) ve
+  "başlarken IDE'de aç" (VS Code, Antigravity IDE, Cursor; köprünün bulduğu IDE'ler)
+  seçilir. Model listeleri CLI'lardan gelir; yenile düğmesi CLI'lara yeniden sorar.
+  Uygulama her agent için son seçimi hatırlar. Seçimler oturum başlığında ve listede
+  görünür.
 - **Oturum:** canlı mesaj akışı, araç çağrıları kart olarak (girdi, çıktı, onay
-  sonucu), prompt kutusu, çalışan işi durdurma, oturumu kapatma.
+  sonucu), prompt kutusu, çalışan işi durdurma, oturumu kapatma, **PC'de aç** (klasörü
+  bilgisayardaki IDE'de açar).
+- **Değişiklikler sekmesi (salt okunur git):** oturum klasörünün reposunda dal,
+  commit'lenmemiş değişiklikler (dosya, tür, +/-), commit listesi (mesaj, yazar, zaman,
+  dosya sayısı, +/-; sayfalı) ve renkli, satır numaralı diff. Bir oturum sırasında
+  atılan commit'ler o oturumun agent ikonuyla, bu oturumunkiler "bu oturum" ile
+  işaretlenir. Turn bitince sekme kendini yeniler; aşağı çekerek de yenilenir.
 - **Onay kartı:** araç adı ve ne yapacağı, kalan süre sayacı, **Onayla** /
   **Reddet** (isteğe bağlı not Claude'a iletilir) / **Reddet ve durdur**.
 - **Bağlantı:** koparsa kendiliğinden yeniden bağlanır, kaldığı `seq`'ten devam eder,
@@ -109,6 +122,10 @@ flutter test
 | `test/state/timeline_test.dart` | Olaylardan mesaj/araç/turn öğeleri |
 | `test/state/bridge_store_test.dart` | Riverpod store: oturumlar, onaylar, geçmiş |
 | `test/widgets/approval_card_test.dart` | Onay kartı: butonlar, not, sayaç, süre dolması |
+| `test/protocol/session_options_test.dart` | Backend/model/IDE alanları, git sonuçları, diff satır numaraları, yeni istekler |
+| `test/state/session_choices_test.dart` | Seçimlerin hatırlanması ve artık sunulmayan seçimlerin varsayılana dönmesi |
+| `test/widgets/session_options_test.dart` | Seçenek formu: CLI değiştirme, model ve effort, IDE |
+| `test/widgets/changes_view_test.dart` | Diff görüntüleyici, Değişiklikler sekmesi, repo olmayan klasör |
 
 ## Kod yapısı
 
@@ -119,6 +136,7 @@ lib/
   protocol/               UI'dan bağımsız protokol katmanı (saf Dart)
     jsonrpc.dart            JSON-RPC 2.0 çerçevesi, hata kodları
     models.dart             SCHEMA.md nesneleri
+    git_models.dart         git/status, git/log, git/diff sonuçları, diff satırları
     pairing.dart            QR/adres ayrıştırma
     transport.dart          WebSocket (dart:io), ping ile canlılık
     bridge_client.dart      bağlantı, yeniden bağlanma, replay, istekler
@@ -127,7 +145,9 @@ lib/
     bridge_store.dart       oturumlar, zaman çizelgeleri, bekleyen onaylar
     timeline.dart           olay → ekran öğesi dönüşümü
     pairing_storage.dart    flutter_secure_storage
+    session_choices.dart    agent başına son CLI/model/effort ve IDE seçimi
   ui/                     ekranlar ve widget'lar
+    git/                    Değişiklikler sekmesi, commit ve dosya diff ekranları
 ```
 
 ## Bilinen sınırlar (v0)
