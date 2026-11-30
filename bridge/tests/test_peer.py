@@ -1,0 +1,42 @@
+"""Finding the process behind a loopback connection (Windows system calls, for real)."""
+
+import os
+import socket
+
+import pytest
+
+from kumanda_bridge.peer import service_peer_check, service_pid, tcp_owner_pid
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows-specific")
+
+
+@windows_only
+def test_owner_of_our_own_loopback_connection_is_this_process():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server_port = server.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", server_port)) as client:
+            accepted, (_, client_port) = server.accept()
+            with accepted:
+                assert tcp_owner_pid(client_port, server_port) == os.getpid()
+                # The accepting end is a different row: it is not the client.
+                assert tcp_owner_pid(server_port, client_port) == os.getpid()
+                assert tcp_owner_pid(client_port, server_port + 1 if server_port < 65535 else 1) is None
+
+
+@windows_only
+def test_service_pid_of_a_running_and_a_missing_service():
+    assert isinstance(service_pid("EventLog"), int)
+    assert service_pid("kumanda-no-such-service") is None
+
+
+def test_peer_check_accepts_only_the_service_process():
+    check = service_peer_check("Tailscale", owner=lambda c, s: 1234, service_pid=lambda name: 1234)
+    assert check(50000, 8766) is None
+    assert "PID 99" in service_peer_check(owner=lambda c, s: 99, service_pid=lambda n: 1234)(1, 2)
+    assert "çalışmıyor" in service_peer_check(owner=lambda c, s: 99, service_pid=lambda n: None)(1, 2)
+    assert "TCP tablosunda yok" in service_peer_check(owner=lambda c, s: None, service_pid=lambda n: 5)(1, 2)
+
+    def broken(c, s):
+        raise OSError(5, "denied")
+
+    assert "bulunamadı" in service_peer_check(owner=broken, service_pid=lambda n: 5)(1, 2)
