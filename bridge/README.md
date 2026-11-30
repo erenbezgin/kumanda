@@ -62,6 +62,8 @@ allowed_roots = ["C:/Users/ben/projeler"]
 | `codex.cli_path` | boş (otomatik) | `codex.exe` yolu. Boşsa PATH, npm paketi, masaüstü uygulaması sırasıyla aranır. |
 | `gemini.cli_path` / `gemini.node_path` | boş (otomatik) | `gemini.js` (ya da exe) ve onu çalıştıracak `node.exe` |
 | `antigravity.cli_path` | boş (otomatik) | `agy.exe` yolu. Boşsa `~/.gemini/bin/agy.exe`, sonra PATH. |
+| `approvals.max_mode` | `all` | Telefondan seçilebilecek en otomatik onay modu: `ask`, `edits`, `all` |
+| `approvals.never_auto_commands` / `never_auto_paths` | `[]` | Her modda sorulacak ek komutlar (regex) ve dosyalar (glob) |
 | `permissions.timeout_seconds` | `600` | Cevapsız onay bu sürenin sonunda otomatik reddedilir |
 | `storage.data_dir` | `.data` | Token ve veritabanı klasörü |
 | `storage.replay_limit` | `200` | Yeniden bağlanan istemciye tekrar gönderilecek en fazla olay |
@@ -133,6 +135,15 @@ Telefona açmanın yolları, güvenliden riskliye:
   gerektirenler (yazma, komut çalıştırma, izinli dizin dışı erişim) telefona gelir.
 - **Onaylar:** `permission_mode = "default"` ile CLI'ın soracağı her araç izni
   telefona gelir. Cevapsız onay süre dolunca reddedilir.
+- **Geçici klasörler:** `allowed_roots` içinde `%TEMP%` / `AppData\Local\Temp` altındaki
+  bir klasör varsa köprü başlamaz; izinli bir kökün içindeki Temp klasörlerinde de
+  oturum açılmaz. agy bu klasörlerde dosya yazmalarını sormuyor (FINDINGS.md §5).
+- **Onay modları** (`edits`, `all`): kararı tek bir kural motoru (`rules.py`) verir;
+  oturum klasörü dışı yollar, gizli dosyalar, toplu silme, force push, `reset --hard`,
+  disk/registry/kapatma, indirip çalıştırma gibi işlemler hiçbir modda otomatik geçmez.
+  Codex'e `all` sunulmaz, `edits`'te bile shell komutları sorulur. Her otomatik karar
+  `auto:<kural>` olarak kaydedilir. Ayrıntılar SCHEMA.md §3.2. Köprü yalnızca agent'ın
+  sorduklarına karar verebilir.
 - **IDE'de açma (`ide/open`):** yalnızca `allowed_roots` içindeki klasörler, yalnızca
   köprünün sabit kurulum yollarında bulduğu IDE exe'leri; shell yok, klasör tek argüman.
 - **Git ekranı:** salt okunur; repo ve kökü `allowed_roots` içinde olmalı. Git argüman
@@ -168,9 +179,18 @@ Telefona açmanın yolları, güvenliden riskliye:
 | `test_ides.py` | IDE'lerin bulunması, `ide/open`'ın yalnızca izinli klasörleri ve bulunan IDE'leri ayrık süreçle açması |
 | `test_gitview.py` | Gerçek geçici repolarla `git/status`, `git/log`, `git/diff`: yeniden adlandırma, ikili dosya, takip edilmeyenler, kırpma, commit/yol doğrulama, repo ayarının program çalıştıramaması, commit'lerin oturumlarla eşleşmesi |
 | `test_store.py` | Eski veritabanının yeni oturum sütunlarıyla açılması |
+| `test_rules.py` | Onay kural motoru: modlar, Codex kısıtı, yol kaçışları (`..`, junction, büyük/küçük harf, UNC, ADS, kısa adlar), gizli dosyalar, komut varyasyonları (kaçışlar, kısaltmalar, uzun tire) |
 | `test_stdio_rpc.py` | Alt süreç JSON-RPC katmanı: istek/cevap, agent'ın istekleri, süreç ağacının kapanması |
 | `test_acp_adapter.py` | Gemini ve Antigravity ACP adapter'ları, sahte bir ACP agent'ıyla: akış, onaylar, iptal, API anahtarı, model/effort seçimi |
 | `test_codex_adapter.py` | Codex adapter'ı, kaydedilmiş bir oturumdan biçimlenmiş sahte `app-server` ile: komut ve dosya onayları, notun `turn/steer` ile iletilmesi, iptal, hata |
+
+### Test klasörleri
+
+Gerçek agent'larla çalışan testler (duman testi, uçtan uca test) proje klasörlerini
+`C:\kumanda-tmp\kumanda-<ad>-<rastgele>` altında açar ve sonunda siler; boş kalan
+`C:\kumanda-tmp` da silinir. `%TEMP%` kullanılmaz: köprü orada oturum açmaz ve agy
+oradaki yazmaları sormaz. Başka bir yer için `KUMANDA_TEST_ROOT`. Test bir klasörü
+IDE'de açtıysa, başlığında koşunun rastgele adı geçen IDE pencereleri kapatılır.
 
 ### Gerçek agent'larla duman testi
 
@@ -229,6 +249,7 @@ kumanda_bridge/
   __main__.py        komut satırı, başlangıç
   config.py          config.toml, allowed_roots, cli_path bulma
   security.py        token, QR eşleştirme
+  rules.py           onay modları için kural motoru (otomatik onay / her zaman sor)
   agents.py          agent'lar ve backend'leri: CLI'ları bulma, durumları (available / not_installed / not_logged_in)
   catalog.py         backend başına model ve effort listeleri (CLI'dan, yoksa bilinen liste)
   ides.py            kurulu IDE'leri bulma, ide/open
@@ -251,6 +272,8 @@ kumanda_bridge/
 scripts/
   e2e_test_page.py   uçtan uca test (gerçek Claude, headless tarayıcı)
   smoke_agents.py    gerçek agent'larla duman testi (WebSocket)
+  testroot.py        test klasörleri: C:\kumanda-tmp altında, sonunda silinir, açılan IDE pencereleri kapanır
+  windows.py         pencereleri başlığa göre bulma/kapatma (test temizliği)
 ```
 
 Yeni bir agent ya da backend eklemek için: `agents.py`'de CLI'ını bulma ve durum kontrolünü ekleyin

@@ -138,6 +138,7 @@ onay istekleri, ardından canlı akış.
 | `git/status` | `path`: repo ya da içindeki klasör | bölüm 3.1 | `-32001`, `-32006`, `-32007` | uzantı |
 | `git/log` | `path`, `limit?` (1–200, varsayılan 50), `skip?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `git/diff` | `path`, `commit?`, `file?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
+| `session/set_approval_mode` | `sessionId`, `mode`, `duration?` | `{mode, duration, expiresAt}` | `-32002`, `-32602` | uzantı, bölüm 3.2 |
 
 Ayrıntılar:
 
@@ -234,6 +235,53 @@ aralığına bakılarak yapılır. Sonraki sayfa için `skip` = şimdiye kadar a
      "folders": [{"name": "app", "path": "C:\\projeler\\app"}], "truncated": false}}
   ```
 
+### 3.2 Onay modları (uzantı)
+
+Her oturumun bir onay modu vardır (varsayılan `ask`):
+
+| `mode` | Otomatik onaylananlar |
+|---|---|
+| `ask` | Hiçbiri; her istek telefona gelir. |
+| `edits` | Oturum klasöründeki dosya düzenlemeleri (`kind`: `edit`, `delete`, `move`) ve okuma/arama (`read`, `search`). Komutlar sorulur. |
+| `all` | Her şey. |
+
+`duration`: `turn` (çalışan ya da sıradaki turn bitince `ask`'a döner), `30m`
+(`expiresAt` anında döner), `session` (oturum kapanana kadar; verilmezse bu). `ask`
+için `duration` yoktur.
+
+- **Hiçbir modda otomatik onaylanmayanlar** (her zaman telefona gelir): oturum
+  klasörü dışındaki yollar (`..`, junction/symlink, UNC, `\\?\` aygıt yolları, ADS
+  `dosya:akış`, `%USERPROFILE%`/`$env:`/`~` gibi ortama bağlı yollar, agent'ın
+  bildirdiği `blockedPath`), gizli dosyalar (`.env*`, `.ssh/`, `.aws/`, `*.pem`,
+  `*.key`, `id_rsa*`, `credentials*`, `.git-credentials`, `.npmrc`, `token`, …),
+  `.git` klasörünün içi, ve komutlarda: toplu silme (`rm -r`, `Remove-Item -Recurse`
+  ve kısaltmaları, `del /s`, `rd /s`, joker karakterli silme, `| Remove-Item`,
+  `git clean -f`, `rmtree`), `git push --force`/`-f`/`+refspec`/`--delete`,
+  `git reset --hard`, format/diskpart/bcdedit/vssadmin gibi disk ve sistem araçları,
+  registry, kapatma/yeniden başlatma, indirip çalıştırma (`curl … | sh`, `iwr … | iex`,
+  `DownloadString`, `certutil -urlcache`, `mshta`), kodlanmış PowerShell (`-enc`),
+  komutta klasör dışını gösteren yol, ve config.toml'daki `approvals.never_auto_commands`
+  / `never_auto_paths`. Komutlar karşılaştırılmadan önce küçük harfe çevrilir;
+  PowerShell (`` ` ``) ve cmd (`^`) kaçışları, tırnaklar ve uzun tireler (–) temizlenir.
+- **Codex:** sandbox'sız çalıştığı için `all` hiç sunulmaz; `edits`'te yalnızca dosya
+  değişikliği onayları otomatik olur, shell komutları ve ek izin istekleri her zaman
+  sorulur.
+- `approvals.max_mode` (config.toml) izin verilen en otomatik modu sınırlar.
+  `initialize.maxApprovalMode` bunu, `agents[].approvalModes` agent başına sunulan
+  modları verir. İzin verilmeyen mod `-32602` alır.
+- Mod değişince `approval_mode` olayı yayınlanır (bölüm 4.1). Bekleyen onaylardan yeni
+  modun izin verdikleri hemen otomatik onaylanır.
+- Otomatik onaylanan bir istek kaydedilir ama istemcilere gönderilmez:
+  `permission_requested` ardından `permission_resolved` olayı
+  `decidedBy: "auto:<kural>"` (`auto:edits_in_folder`, `auto:read_in_folder`,
+  `auto:all`) ve Türkçe `reason` ile gelir. Mod açıkken yine de sorulan bir istekte
+  `session/request_permission` parametrelerinde `autoApproval: {rule, reason}` vardır
+  (ör. `{"rule": "secret_file", "reason": "gizli bir dosya (.env, anahtar, kimlik bilgisi)"}`).
+- Köprü yalnızca agent'ın **sorduğu** istekler için karar verir. Agent'ın hiç sormadığı
+  işlemler (ör. agy'nin çalışma alanındaki dosyaları okuması) bu kuralların dışındadır.
+- `session/list` ve `initialize.sessions` her oturumun `approvalMode`'unu
+  (`{mode, duration, expiresAt}`) içerir.
+
 ### Onay cevabı (sunucunun isteğine JSON-RPC cevabı)
 
 `session/request_permission` isteğine (bölüm 4.2) verilen cevap normal bir JSON-RPC
@@ -281,13 +329,14 @@ SQLite'a yazılır.
 | `user_message_chunk` | `content`: `{type: "text", text}` | ACP |
 | `agent_message_chunk` | `content` | ACP |
 | `agent_thought_chunk` | `content` (düşünme metni) | ACP |
-| `tool_call` | `toolCallId`, `title`, `kind`, `status: "pending"`, `rawInput`, `locations?`, `toolName`ᵘ, `parentToolCallId?`ᵘ | ACP |
+| `tool_call` | `toolCallId`, `title`, `kind`, `status: "pending"`, `rawInput`, `locations?`, `content?` (ACP `diff` öğeleri: `{type: "diff", path, oldText, newText}`), `toolName`ᵘ, `parentToolCallId?`ᵘ | ACP |
 | `tool_call_update` | `toolCallId`, `status: "completed" \| "failed"`, `content?: [{type: "content", content: {type: "text", text}}]`, `parentToolCallId?`ᵘ | ACP |
 | `session_state` | `state: "idle" \| "running" \| "closed"`, `reason?`, `message?`, `agent?`, `cwd?` | uzantı |
 | `turn_end` | aşağıda | uzantı |
 | `permission_requested` | `permissionId`, `toolCall`, `expiresAt` | uzantı |
-| `permission_resolved` | `permissionId`, `toolCallId`, `optionId`, `decidedBy`, `note?` | uzantı |
+| `permission_resolved` | `permissionId`, `toolCallId`, `optionId`, `decidedBy`, `note?`, `reason?` | uzantı |
 | `agent_error` | `message` | uzantı |
+| `approval_mode` | `mode`, `duration`, `expiresAt`, `reason`: `client`, `turn_end`, `expired` | uzantı |
 
 ᵘ = ACP yapısına eklenmiş uzantı alanı.
 
@@ -316,7 +365,7 @@ turn. Kesmenin kaynağı `deny_and_stop`, `session/cancel` veya `session/close` 
 `bridge_shutdown`, `bridge_restart`, `start_failed`.
 
 **`permission_resolved.decidedBy`**: `client`, `timeout`, `cancel`, `session_closed`,
-`bridge_restart`, `aborted`.
+`bridge_restart`, `aborted`, ya da onay modunun kararı `auto:<kural>` (bölüm 3.2).
 
 ### 4.2 `session/request_permission` isteği
 
@@ -345,7 +394,7 @@ kimliğidir.
 - `toolCall` ACP'deki ToolCallUpdate'tir. `title` varsa CLI'ın hazır cümlesidir
   (ör. "Claude wants to write hello.txt").
 - İsteğe bağlı uzantı alanları: `displayName`, `description`, `blockedPath` (izin
-  dışı bir yola erişim varsa), `decisionReason`, `agentId`.
+  dışı bir yola erişim varsa), `decisionReason`, `agentId`, `autoApproval` (bölüm 3.2).
 - `expiresAt` anına kadar cevap gelmezse onay **otomatik `deny`** olur
   (`decidedBy: "timeout"`). Süre config'teki `permissions.timeout_seconds`
   (varsayılan 600) ile ayarlanır.
@@ -400,7 +449,7 @@ session/new ──► idle ──session/prompt──► running ──turn_end�
 | `-32602` | invalid params | Eksik/hatalı parametre (ör. boş prompt) |
 | `-32603` | internal error | Beklenmeyen sunucu hatası |
 | `-32000` | auth required | Token yok/yanlış (ACP'deki `auth_required` kodu) |
-| `-32001` | path not allowed | `cwd` izinli köklerin dışında ya da geçersiz |
+| `-32001` | path not allowed | `cwd` izinli köklerin dışında, geçici bir klasörde (TEMP) ya da geçersiz |
 | `-32002` | session not found | Böyle açık bir oturum yok |
 | `-32003` | session busy | Oturumda zaten bir prompt çalışıyor |
 | `-32004` | agent start failed | Agent süreci başlatılamadı (ör. CLI bulunamadı) |
