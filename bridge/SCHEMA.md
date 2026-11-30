@@ -40,6 +40,19 @@ Token hiçbir zaman URL'de taşınmaz. Eşleştirme QR kodundaki adres
 `http://<host>:<port>/#token=<token>` biçimindedir. `#` sonrası (fragment) tarayıcı
 tarafından sunucuya gönderilmez, bu yüzden token sunucu loglarına düşmez.
 
+Köprü `--tailscale` ile çalışırken QR'daki ana adres Tailscale adresidir ve yerel adres
+fragment'ta `addr` olarak gelir (URL-kodlu ya da düz; birden fazla olabilir):
+
+```
+https://<makine>.<tailnet>.ts.net/#token=<token>&addr=http://127.0.0.1:8765/
+```
+
+İstemci adresleri bu sırayla saklar ve dener: `https` adresi `wss://<ad>/ws` (port
+yoksa 443, sertifika tam doğrulanır), `http` adresi `ws://<host>:<port>/ws` (port
+yoksa 8765). Tailscale adresinden gelen bağlantılar ayrıca hesap kontrolünden geçer;
+izin verilmeyen hesapta WebSocket el sıkışması HTTP 403 ile reddedilir. Token kontrolü
+her adreste aynıdır.
+
 ```json
 {"jsonrpc": "2.0", "id": 1, "method": "initialize",
  "params": {"token": "<token>", "lastSeq": 41,
