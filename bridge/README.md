@@ -201,8 +201,7 @@ kullanılabilir her agent için bir selamlaşma ve onaylanan bir dosya yazma den
 .venv\Scripts\python scripts\smoke_agents.py          # hazır olan her agent
 .venv\Scripts\python scripts\smoke_agents.py codex    # yalnızca Codex
 .venv\Scripts\python scripts\smoke_agents.py claude --model haiku --effort low
-.venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low `
-    --workspace-dir $env:USERPROFILE\kumanda-smoke   # agy: Temp dışında
+.venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low
 ```
 
 ### Uçtan uca test (gerçek Claude ile)
