@@ -89,7 +89,7 @@ abstract final class S {
 
   static String agentName(String agent) => switch (agent) {
     'claude' => 'Claude Code',
-    'gemini' => 'Gemini CLI',
+    'gemini' => 'Gemini',
     'codex' => 'Codex',
     _ => agent,
   };
@@ -136,7 +136,38 @@ abstract final class S {
   static const startingSession = 'Oturum başlatılıyor…';
   static const foldersFailed = 'Klasörler alınamadı.';
 
+  // --------------------------------------------------- session options
+  static const optionsLabel = 'Seçenekler';
+  static const optionsTitle = 'Oturum seçenekleri';
+  static const backendLabel = 'Çalıştıran CLI';
+  static const modelLabel = 'Model';
+  static const effortLabel = 'Düşünme seviyesi (effort)';
+  static const defaultChoice = 'Varsayılan';
+  static const modelsFromKnownList = "Liste köprünün bilinen listesinden; CLI'ın kendi listesi henüz alınamadı.";
+  static const refreshModels = 'Modelleri yenile';
+  static const modelsRefreshFailed = 'Model listesi yenilenemedi.';
+  static const startInIde = "Başlarken IDE'de aç";
+  static const noIdeChoice = 'Açma';
+  static const noIdesFound = 'Köprü bu bilgisayarda VS Code, Antigravity IDE ya da Cursor bulamadı.';
+  static const done = 'Tamam';
+  static String effortName(String effort) => switch (effort) {
+    'none' => 'Kapalı',
+    'minimal' => 'En az',
+    'low' => 'Düşük',
+    'medium' => 'Orta',
+    'high' => 'Yüksek',
+    'xhigh' => 'Çok yüksek',
+    'max' => 'En yüksek',
+    'ultra' => 'Ultra',
+    _ => effort,
+  };
+  static String ideOpenFailedAfterStart(String detail) => "Oturum başladı ama IDE açılamadı: $detail";
+
   // ----------------------------------------------------------- session
+  static const tabSession = 'Oturum';
+  static const tabChanges = 'Değişiklikler';
+  static const openOnPc = "PC'de aç";
+  static String openingInIde(String ide) => '$ide açılıyor…';
   static String promptHint(String agent) => '$agent ne yapsın?';
   static const send = 'Gönder';
   static const stop = 'Durdur';
@@ -207,6 +238,44 @@ abstract final class S {
   static String blockedPath(String path) => 'İzin dışı yol: $path';
   static String decisionReason(String reason) => 'Gerekçe: $reason';
 
+  // ---------------------------------------------------------------- git
+  static const notARepository = 'Bu klasör bir git deposu değil.';
+  static const gitLoadFailed = 'Git bilgisi alınamadı.';
+  static String uncommittedChanges(int count) => "Commit'lenmemiş değişiklikler ($count)";
+  static const noUncommittedChanges = "Commit'lenmemiş değişiklik yok.";
+  static const commitsTitle = "Commit'ler";
+  static const noCommits = "Henüz commit yok.";
+  static const olderCommits = "Daha eski commit'ler";
+  static String fileCount(int count) => '$count dosya';
+  static String aheadBehind(int ahead, int behind) => [
+    if (ahead > 0) '$ahead ileride',
+    if (behind > 0) '$behind geride',
+  ].join(', ');
+  static const detachedHead = 'ayrık HEAD';
+  static const staged = 'hazırlanmış';
+  static const thisSession = 'bu oturum';
+  static String madeDuring(String agents) => '$agents oturumunda';
+  static const statusTruncated = 'Çok fazla değişiklik var; ilk 1000 dosya gösteriliyor.';
+  static const diffTruncated = 'Diff büyük olduğu için kısaltıldı.';
+  static const patchOmitted = 'Bu dosyanın içeriği diff çok büyük olduğu için gönderilmedi.';
+  static const loadPatch = 'Dosyanın diff\'ini getir';
+  static const binaryFile = 'İkili dosya; içerik gösterilmiyor.';
+  static const noTextChanges = 'Metin değişikliği yok (yalnızca ad ya da mod değişti).';
+  static const workingTree = 'Çalışma ağacı';
+  static String renamedFrom(String path) => 'Eski adı: $path';
+  static const mergeCommit = 'merge';
+  static String changeKind(String kind) => switch (kind) {
+    'modified' => 'Değişti',
+    'added' => 'Eklendi',
+    'deleted' => 'Silindi',
+    'renamed' => 'Taşındı',
+    'copied' => 'Kopyalandı',
+    'typechange' => 'Türü değişti',
+    'conflicted' => 'Çakışma',
+    'untracked' => 'Yeni (takip edilmiyor)',
+    _ => kind,
+  };
+
   // ------------------------------------------------------------- errors
   static const errorNotConnected = 'Köprüye bağlı değil.';
   static const errorTimeout = 'Köprü zamanında cevap vermedi.';
@@ -214,5 +283,6 @@ abstract final class S {
   static const errorSessionNotFound = 'Oturum bulunamadı ya da kapalı.';
   static const errorPathNotAllowed = 'Bu klasör izinli klasörlerin dışında.';
   static String errorAgentStart(String detail) => 'Agent başlatılamadı: $detail';
+  static String errorIde(String detail) => 'IDE açılamadı: $detail';
   static String errorGeneric(String detail) => 'Hata: $detail';
 }

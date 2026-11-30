@@ -80,6 +80,8 @@ String errorText(Object error) => switch (error) {
   RpcException(code: RpcErrorCode.pathNotAllowed, :final message) =>
     message.isEmpty ? S.errorPathNotAllowed : message,
   RpcException(code: RpcErrorCode.agentStartFailed, :final message) => S.errorAgentStart(message),
+  RpcException(code: RpcErrorCode.ideNotAvailable, :final message) => S.errorIde(message),
+  RpcException(code: RpcErrorCode.notARepository) => S.notARepository,
   RpcException(:final message) => S.errorGeneric(message),
   _ => S.errorGeneric('$error'),
 };

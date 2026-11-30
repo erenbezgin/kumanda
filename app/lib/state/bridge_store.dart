@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../protocol/bridge_client.dart';
+import '../protocol/git_models.dart';
 import '../protocol/models.dart';
 import '../protocol/pairing.dart';
 import 'providers.dart';
@@ -39,6 +40,7 @@ class BridgeState {
     this.timelines = const {},
     this.approvals = const {},
     this.agents = const [],
+    this.ides = const [],
     this.permissionTimeout = const Duration(minutes: 10),
     this.bridgeVersion = '',
   });
@@ -49,6 +51,9 @@ class BridgeState {
   /// By permission id, oldest first.
   final Map<String, PendingApproval> approvals;
   final List<AgentInfo> agents;
+
+  /// IDEs the bridge found on the PC.
+  final List<IdeInfo> ides;
   final Duration permissionTimeout;
   final String bridgeVersion;
 
@@ -68,6 +73,25 @@ class BridgeState {
     return null;
   }
 
+  /// What a session runs, for display: "Antigravity (agy) · gemini-4-neon · high".
+  String sessionOptionsLabel(SessionInfo session) {
+    final agent = this.agent(session.agent);
+    final backend = session.backend == null ? null : agent?.backend(session.backend);
+    final model = backend?.model(session.model)?.name ?? session.model;
+    return [
+      if (backend != null && (agent?.backends.length ?? 0) > 1) backend.title,
+      ?model,
+      ?session.effort,
+    ].join(' · ');
+  }
+
+  IdeInfo? ide(String? id) {
+    for (final ide in ides) {
+      if (ide.id == id) return ide;
+    }
+    return null;
+  }
+
   /// Other open sessions working in [cwd] (agents there may change the same files).
   List<SessionInfo> openSessionsIn(String cwd, {String? except}) => [
     for (final session in sessions.values)
@@ -82,6 +106,7 @@ class BridgeState {
     Map<String, SessionTimeline>? timelines,
     Map<String, PendingApproval>? approvals,
     List<AgentInfo>? agents,
+    List<IdeInfo>? ides,
     Duration? permissionTimeout,
     String? bridgeVersion,
   }) => BridgeState(
@@ -89,6 +114,7 @@ class BridgeState {
     timelines: timelines ?? this.timelines,
     approvals: approvals ?? this.approvals,
     agents: agents ?? this.agents,
+    ides: ides ?? this.ides,
     permissionTimeout: permissionTimeout ?? this.permissionTimeout,
     bridgeVersion: bridgeVersion ?? this.bridgeVersion,
   );
@@ -149,6 +175,7 @@ class BridgeStore extends Notifier<BridgeState> {
     state = state.copyWith(
       sessions: {for (final session in result.sessions) session.sessionId: session},
       agents: result.agents,
+      ides: result.ides,
       permissionTimeout: result.permissionTimeout,
       bridgeVersion: result.bridgeVersion,
       timelines: result.replayTruncated
@@ -179,11 +206,17 @@ class BridgeStore extends Notifier<BridgeState> {
               createdAt: event.ts,
               closedAt: closed ? event.ts : null,
               closeReason: update.reason,
+              backend: update.backend,
+              model: update.model,
+              effort: update.effort,
             )
           : known.copyWith(
               state: update.state,
               agent: update.agent,
               cwd: update.cwd,
+              backend: update.backend,
+              model: update.model,
+              effort: update.effort,
               closedAt: closed ? event.ts : null,
               closeReason: closed ? update.reason : null,
             );
@@ -229,8 +262,14 @@ class BridgeStore extends Notifier<BridgeState> {
 
   Future<FolderListing> listFolders([String? path]) => _client.listFolders(path);
 
-  Future<String> newSession({required String cwd, required String agent}) async {
-    final created = await _client.newSession(cwd: cwd, agent: agent);
+  Future<String> newSession({
+    required String cwd,
+    required String agent,
+    String? backend,
+    String? model,
+    String? effort,
+  }) async {
+    final created = await _client.newSession(cwd: cwd, agent: agent, backend: backend, model: model, effort: effort);
     if (!state.sessions.containsKey(created.sessionId)) {
       final info = SessionInfo(
         sessionId: created.sessionId,
@@ -238,11 +277,29 @@ class BridgeStore extends Notifier<BridgeState> {
         cwd: created.cwd,
         state: SessionState.idle,
         createdAt: DateTime.now().toUtc(),
+        backend: created.backend ?? backend,
+        model: created.model ?? model,
+        effort: created.effort ?? effort,
       );
       state = state.copyWith(sessions: {...state.sessions, created.sessionId: info});
     }
     return created.sessionId;
   }
+
+  /// Asks the bridge again which agents can run (and, with [refresh], their models).
+  Future<void> refreshAgents({bool refresh = false}) async {
+    final listing = await _client.listAgents(refresh: refresh);
+    state = state.copyWith(agents: listing.agents, ides: listing.ides);
+  }
+
+  Future<void> openInIde(String path, String ide) => _client.openInIde(path, ide);
+
+  Future<GitStatus> gitStatus(String path) => _client.gitStatus(path);
+
+  Future<GitLogPage> gitLog(String path, {int? limit, int skip = 0}) => _client.gitLog(path, limit: limit, skip: skip);
+
+  Future<GitDiff> gitDiff(String path, {String? commit, String? file}) =>
+      _client.gitDiff(path, commit: commit, file: file);
 
   /// Sends a prompt. Completes when the turn ends; progress arrives as events.
   Future<PromptResult> prompt(String sessionId, String text) => _client.prompt(sessionId, text);
