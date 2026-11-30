@@ -84,3 +84,10 @@ def test_print_pairing_writes_qr_and_url():
     text = out.getvalue()
     assert "Eşleştirme adresi: http://127.0.0.1:8765/#token=abc" in text
     assert len(text.splitlines()) > 10  # the QR block itself
+
+
+def test_pairing_url_with_tailscale_puts_it_first_and_keeps_the_local_address():
+    url = pairing_url("127.0.0.1", 8765, "abc", tailscale_url="https://pc.tail1234.ts.net/")
+    assert url == "https://pc.tail1234.ts.net/#token=abc&addr=http://127.0.0.1:8765/"
+    v6 = pairing_url("::1", 8765, "abc", tailscale_url="https://pc.tail1234.ts.net:8443/")
+    assert v6.endswith("#token=abc&addr=http://[::1]:8765/")

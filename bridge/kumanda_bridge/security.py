@@ -11,6 +11,7 @@ import socket
 import sys
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import quote
 
 log = logging.getLogger(__name__)
 
@@ -79,16 +80,29 @@ def pairing_host(host: str) -> str:
     return host
 
 
-def pairing_url(host: str, port: int, token: str) -> str:
-    """URL encoded in the QR code. The token rides in the #fragment, which
-    browsers never send to the server, so it cannot end up in request logs."""
+def local_address(host: str, port: int) -> str:
+    """``http://host:port/`` of the bridge's own listener, as the phone should reach it."""
     h = pairing_host(host)
     try:
         if ipaddress.ip_address(h).version == 6:
             h = f"[{h}]"
     except ValueError:
         pass
-    return f"http://{h}:{port}/#token={token}"
+    return f"http://{h}:{port}/"
+
+
+def pairing_url(host: str, port: int, token: str, *, tailscale_url: str | None = None) -> str:
+    """URL encoded in the QR code. The token rides in the #fragment, which
+    browsers never send to the server, so it cannot end up in request logs.
+
+    With ``tailscale_url`` (``https://<machine>.<tailnet>.ts.net/``) that is the
+    main address and the local one follows as ``&addr=``; the app tries them in
+    this order (SCHEMA.md §2).
+    """
+    local = local_address(host, port)
+    if tailscale_url is None:
+        return f"{local}#token={token}"
+    return f"{tailscale_url}#token={token}&addr={quote(local, safe=':/[]')}"
 
 
 def print_pairing(url: str, out: TextIO | None = None) -> None:
