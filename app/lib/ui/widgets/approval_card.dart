@@ -1,5 +1,9 @@
 /// The card for a tool approval: what the agent wants to do, how long is
 /// left before the bridge denies it automatically, and the three answers.
+///
+/// The header and the answers stay put; only the middle (title, edit diff or
+/// input) scrolls, so the buttons are always on screen however long the
+/// content is. Give the card a bounded height (the session screen does).
 library;
 
 import 'dart:async';
@@ -9,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../protocol/models.dart';
 import '../format.dart';
+import 'edit_preview.dart';
 
 class ApprovalCard extends StatefulWidget {
   const ApprovalCard({
@@ -38,6 +43,7 @@ class ApprovalCard extends StatefulWidget {
   static const denyKey = Key('approval-deny');
   static const denyAndStopKey = Key('approval-deny-and-stop');
   static const noteKey = Key('approval-note');
+  static const contentKey = Key('approval-content');
 
   @override
   State<ApprovalCard> createState() => _ApprovalCardState();
@@ -77,7 +83,8 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final remaining = expiresAt?.difference(widget.now().toUtc());
     final expired = remaining != null && remaining <= Duration.zero;
     final canAnswer = widget.enabled && widget.sent == null && !expired;
-    final preview = toolInputPreview(call);
+    final edits = editPreviews(call);
+    final preview = edits.isEmpty ? toolInputPreview(call) : '';
     final description = request.description;
 
     return Card(
@@ -105,22 +112,39 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 if (remaining != null) _Countdown(remaining: remaining),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(call.title, style: theme.textTheme.bodyMedium),
-            if (description != null && description.isNotEmpty && description != call.title)
-              Text(description, style: theme.textTheme.bodySmall),
-            if (request.blockedPath case final path?)
-              Text(S.blockedPath(path), style: theme.textTheme.bodySmall?.copyWith(color: colors.error)),
-            if (request.decisionReason case final reason?)
-              Text(S.decisionReason(reason), style: theme.textTheme.bodySmall),
-            if (preview.isNotEmpty) ...[const SizedBox(height: 8), CollapsibleCode(preview, maxLines: 8)],
+            Flexible(
+              child: SingleChildScrollView(
+                key: ApprovalCard.contentKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 8),
+                    Text(call.title, style: theme.textTheme.bodyMedium),
+                    if (description != null && description.isNotEmpty && description != call.title)
+                      Text(description, style: theme.textTheme.bodySmall),
+                    if (request.autoBlockedReason case final reason?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(S.autoBlocked(reason),
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.tertiary)),
+                      ),
+                    if (request.blockedPath case final path?)
+                      Text(S.blockedPath(path), style: theme.textTheme.bodySmall?.copyWith(color: colors.error)),
+                    if (request.decisionReason case final reason?)
+                      Text(S.decisionReason(reason), style: theme.textTheme.bodySmall),
+                    if (edits.isNotEmpty) ...[const SizedBox(height: 8), CompactDiff(previews: edits)],
+                    if (preview.isNotEmpty) ...[const SizedBox(height: 8), CollapsibleCode(preview, maxLines: 8)],
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 8),
             TextField(
               key: ApprovalCard.noteKey,
               controller: _note,
               enabled: canAnswer,
               minLines: 1,
-              maxLines: 3,
+              maxLines: 2,
               maxLength: 2000,
               decoration: const InputDecoration(hintText: S.denyNoteHint, isDense: true, counterText: ''),
             ),
@@ -140,29 +164,37 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 child: Text(S.answerNeedsConnection, style: theme.textTheme.bodySmall),
               ),
             const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
+            Row(
               children: [
-                OutlinedButton.icon(
-                  key: ApprovalCard.denyAndStopKey,
-                  onPressed: canAnswer ? () => _answer(PermissionDecision.denyAndStop) : null,
-                  style: OutlinedButton.styleFrom(foregroundColor: colors.error),
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  label: const Text(S.denyAndStop),
+                Expanded(
+                  child: OutlinedButton(
+                    key: ApprovalCard.denyAndStopKey,
+                    onPressed: canAnswer ? () => _answer(PermissionDecision.denyAndStop) : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.error,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text(S.denyAndStop, textAlign: TextAlign.center),
+                  ),
                 ),
-                FilledButton.tonalIcon(
-                  key: ApprovalCard.denyKey,
-                  onPressed: canAnswer ? () => _answer(PermissionDecision.deny) : null,
-                  icon: const Icon(Icons.block),
-                  label: const Text(S.deny),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.tonal(
+                    key: ApprovalCard.denyKey,
+                    onPressed: canAnswer ? () => _answer(PermissionDecision.deny) : null,
+                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                    child: const Text(S.deny),
+                  ),
                 ),
-                FilledButton.icon(
-                  key: ApprovalCard.allowKey,
-                  onPressed: canAnswer ? () => _answer(PermissionDecision.allow) : null,
-                  icon: const Icon(Icons.check),
-                  label: const Text(S.approve),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    key: ApprovalCard.allowKey,
+                    onPressed: canAnswer ? () => _answer(PermissionDecision.allow) : null,
+                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                    icon: const Icon(Icons.check),
+                    label: const Text(S.approve),
+                  ),
                 ),
               ],
             ),

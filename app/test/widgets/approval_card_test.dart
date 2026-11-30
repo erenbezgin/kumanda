@@ -31,16 +31,26 @@ void main() {
     answers = [];
   });
 
-  Future<void> show(WidgetTester tester, {PermissionDecision? sent, bool enabled = true}) => tester.pumpWidget(
+  Future<void> show(
+    WidgetTester tester, {
+    PermissionDecision? sent,
+    bool enabled = true,
+    PermissionRequest? request,
+    double height = 700,
+  }) => tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: SingleChildScrollView(
-          child: ApprovalCard(
-            request: writeRequest(),
-            sent: sent,
-            enabled: enabled,
-            now: () => now,
-            onAnswer: (decision, note) => answers.add((decision, note)),
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: ApprovalCard(
+              request: request ?? writeRequest(),
+              sent: sent,
+              enabled: enabled,
+              now: () => now,
+              onAnswer: (decision, note) => answers.add((decision, note)),
+            ),
           ),
         ),
       ),
@@ -54,8 +64,8 @@ void main() {
     expect(find.text(S.approvalNeeded), findsOneWidget);
     expect(find.text('Write'), findsOneWidget);
     expect(find.text(r'Write C:\projeler\app\hello.txt'), findsOneWidget);
-    expect(find.text('hello.txt'), findsOneWidget);
-    expect(find.text('selam'), findsOneWidget); // the content to be written
+    expect(find.text('hello.txt'), findsNWidgets(2)); // the description and the diff's file name
+    expect(find.text('+ selam'), findsOneWidget); // the content to be written, as an added line
     expect(find.text('10:00'), findsOneWidget);
     for (final label in [S.approve, S.deny, S.denyAndStop]) {
       expect(find.text(label), findsOneWidget);
@@ -117,4 +127,58 @@ void main() {
     final text = tester.widget<Text>(find.text('0:42'));
     expect(text.style?.color, Theme.of(tester.element(find.text('0:42'))).colorScheme.error);
   });
+
+  testWidgets('an agy edit shows a diff like the other agents, not its raw input', (tester) async {
+    await show(tester, request: agyEdit());
+    expect(find.text('- eski'), findsOneWidget);
+    expect(find.text('+ yeni'), findsOneWidget);
+    expect(find.text('  bir'), findsOneWidget);
+    expect(find.textContaining('Replacement'), findsNothing);
+  });
+
+  testWidgets('with long content the answers stay on screen and the middle scrolls', (tester) async {
+    final long = PermissionRequest.fromRpc('perm_long', {
+      'sessionId': 'sess_3f',
+      'permissionId': 'perm_long',
+      'toolCall': {
+        'toolCallId': 't',
+        'toolName': 'Bash',
+        'title': 'Bash: long script',
+        'kind': 'execute',
+        'rawInput': {'command': List.generate(200, (i) => 'echo satır $i').join('\n')},
+      },
+      'expiresAt': expiresAt.toIso8601String(),
+    });
+    await show(tester, request: long, height: 320);
+    final screen = tester.getRect(find.byType(Scaffold));
+    for (final key in [ApprovalCard.allowKey, ApprovalCard.denyKey, ApprovalCard.denyAndStopKey]) {
+      expect(screen.contains(tester.getCenter(find.byKey(key))), isTrue, reason: '$key is off screen');
+    }
+    await tester.tap(find.byKey(ApprovalCard.allowKey));
+    expect(answers, [(PermissionDecision.allow, null)]);
+    expect(find.byKey(ApprovalCard.contentKey), findsOneWidget);
+  });
+
+  testWidgets('says why an approval mode did not approve it', (tester) async {
+    await show(tester, request: agyEdit(blocked: 'gizli bir dosya'));
+    expect(find.text(S.autoBlocked('gizli bir dosya')), findsOneWidget);
+  });
 }
+
+PermissionRequest agyEdit({String? blocked}) => PermissionRequest.fromRpc('perm_agy', {
+  'sessionId': 'sess_3f',
+  'permissionId': 'perm_agy',
+  'toolCall': {
+    'toolCallId': 'call_1',
+    'toolName': 'edit_file',
+    'title': 'File app.py',
+    'kind': 'edit',
+    'status': 'pending',
+    'rawInput': {'Path': r'C:\p\app.py', 'Target': 'eski', 'Replacement': 'yeni'},
+    'content': [
+      {'type': 'diff', 'path': r'C:\p\app.py', 'oldText': 'bir\neski\nüç', 'newText': 'bir\nyeni\nüç'},
+    ],
+  },
+  'expiresAt': expiresAt.toIso8601String(),
+  if (blocked != null) 'autoApproval': {'rule': 'secret_file', 'reason': blocked},
+});

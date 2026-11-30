@@ -238,6 +238,51 @@ abstract final class S {
   static String blockedPath(String path) => 'İzin dışı yol: $path';
   static String decisionReason(String reason) => 'Gerekçe: $reason';
 
+  // ----------------------------------------------------- approval modes
+  static String approvalModeName(String mode) => switch (mode) {
+    'ask' => 'Her şeyi sor',
+    'edits' => 'Düzenlemeleri otomatik onayla',
+    'all' => 'Hepsini otomatik onayla',
+    _ => mode,
+  };
+  static String approvalModeHelp(String mode) => switch (mode) {
+    'ask' => 'Her onay isteği telefona gelir.',
+    'edits' => 'Oturum klasöründeki dosya düzenlemeleri ve okumalar sorulmadan onaylanır; komutlar sorulur.',
+    'all' => 'Her şey sorulmadan onaylanır; tehlikeli işlemler yine de sorulur.',
+    _ => '',
+  };
+  static String approvalDuration(String duration) => switch (duration) {
+    'turn' => 'Bu turn',
+    '30m' => '30 dk',
+    'session' => 'Oturum boyunca',
+    _ => duration,
+  };
+  static const approvalModeTitle = 'Onay modu';
+  static const approvalModeDurationLabel = 'Süre';
+  static const alwaysAskedNote =
+      'Her modda yine sorulanlar: oturum klasörü dışındaki yollar, gizli dosyalar (.env, .ssh, anahtarlar), '
+      'toplu silme, git push --force, git reset --hard, format/diskpart, registry, kapatma, indirip çalıştırma.';
+  static const modeNotOffered = 'Bu agent ya da köprü ayarı bu modu sunmuyor.';
+  static const codexNoAll = "Codex sandbox'sız çalıştığı için 'Hepsini otomatik onayla' sunulmuyor.";
+  static const backToAsk = 'Her şeyi sor';
+  static const apply = 'Uygula';
+  static String modeStrip(String mode, String? duration, String? left) => [
+    approvalModeName(mode),
+    if (duration == 'turn') 'bu turn',
+    if (duration == 'session') 'oturum boyunca',
+    ?left,
+  ].join(' · ');
+  static String minutesLeft(int minutes) => minutes < 1 ? '1 dk\'dan az kaldı' : '$minutes dk kaldı';
+  static String modeChangedNotice(String mode, String? reason) => switch (reason) {
+    'turn_end' => 'Turn bitti; onay modu: ${approvalModeName(mode)}',
+    'expired' => 'Süre doldu; onay modu: ${approvalModeName(mode)}',
+    _ => 'Onay modu: ${approvalModeName(mode)}',
+  };
+  static String autoDecision(String reason) => 'Otomatik onaylandı · $reason';
+  static const autoBadge = 'Otomatik';
+  static String autoBlocked(String reason) => 'Otomatik onaylanmadı: $reason';
+  static String moreApprovals(int count) => '$count onay daha bekliyor';
+
   // ---------------------------------------------------------------- git
   static const notARepository = 'Bu klasör bir git deposu değil.';
   static const gitLoadFailed = 'Git bilgisi alınamadı.';

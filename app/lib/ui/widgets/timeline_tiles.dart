@@ -7,6 +7,7 @@ import '../../l10n/strings.dart';
 import '../../protocol/models.dart';
 import '../../state/timeline.dart';
 import '../format.dart';
+import 'edit_preview.dart';
 
 class TimelineTile extends StatelessWidget {
   const TimelineTile({super.key, required this.item});
@@ -89,7 +90,8 @@ class ToolCallTile extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final call = item.call;
-    final preview = toolInputPreview(call);
+    final edits = editPreviews(call);
+    final preview = edits.isEmpty ? toolInputPreview(call) : '';
     final resolution = item.resolution;
     final (Widget statusIcon, String statusText) = switch (item.status) {
       _ when item.awaitingApproval => (Icon(Icons.hourglass_top, color: colors.tertiary), S.toolAwaitingApproval),
@@ -122,6 +124,11 @@ class ToolCallTile extends StatelessWidget {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (edits.isNotEmpty) ...[
+            Text(S.input, style: theme.textTheme.labelMedium),
+            const SizedBox(height: 4),
+            CompactDiff(previews: edits),
+          ],
           if (preview.isNotEmpty) ...[
             Text(S.input, style: theme.textTheme.labelMedium),
             const SizedBox(height: 4),
@@ -148,6 +155,41 @@ class _Resolution extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final allowed = resolution.decision == PermissionDecision.allow;
+    if (resolution.isAuto) {
+      // Decided by the bridge's rules under an approval mode: its own badge.
+      return Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Row(
+          key: const ValueKey('auto-decision'),
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.tertiaryContainer,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.bolt, size: 14, color: theme.colorScheme.onTertiaryContainer),
+                  Text(S.autoBadge,
+                      style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onTertiaryContainer)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                S.autoDecision(resolution.reason ?? resolution.decidedBy.substring('auto:'.length)),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final by = S.decidedBy(resolution.decidedBy);
     final note = resolution.note;
     final parts = [S.decision(resolution.optionId), if (by.isNotEmpty) by, if (note != null) S.note(note)];
@@ -212,6 +254,7 @@ class _NoticeTile extends StatelessWidget {
       NoticeKind.sessionStarted => S.sessionStarted(notice.text ?? ''),
       NoticeKind.sessionClosed => S.sessionClosedNotice(notice.reason),
       NoticeKind.agentError => S.agentErrorNotice(notice.text ?? ''),
+      NoticeKind.approvalMode => S.modeChangedNotice(notice.approvalMode?.mode ?? 'ask', notice.reason),
     };
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
