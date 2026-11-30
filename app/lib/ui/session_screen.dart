@@ -17,6 +17,7 @@ import 'format.dart';
 import 'git/changes_view.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/approval_card.dart';
+import 'widgets/approval_mode.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/shared_folder_warning.dart';
 import 'widgets/timeline_tiles.dart';
@@ -123,6 +124,29 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     }
   }
 
+  Future<void> _setMode(String mode, String? duration) async {
+    try {
+      await ref.read(bridgeStoreProvider.notifier).setApprovalMode(_id, mode, duration: duration);
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
+  Future<void> _changeMode(SessionInfo info) async {
+    final agent = ref.read(bridgeStoreProvider).agent(info.agent);
+    final choice = await showModalBottomSheet<ModeChoice>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => ApprovalModeSheet(
+        agent: info.agent,
+        allowed: agent?.approvalModes ?? const [ApprovalModeInfo.ask],
+        current: info.approvalMode,
+      ),
+    );
+    if (choice != null) await _setMode(choice.mode, choice.duration);
+  }
+
   Future<void> _openInIde(String cwd, IdeInfo ide) async {
     showError(context, S.openingInIde(ide.title));
     unawaited(ref.read(sessionChoicesProvider.notifier).rememberIde(ide.id));
@@ -197,25 +221,25 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               },
             ),
           ),
-          if (approvals.isNotEmpty)
+          if (approvals.isNotEmpty) ...[
+            if (approvals.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(S.moreApprovals(approvals.length - 1), style: theme.textTheme.labelMedium),
+              ),
+            // One card at a time, oldest first. Its middle scrolls inside this
+            // bound; the answers stay visible above the prompt bar.
             ConstrainedBox(
-              // Leaves room for the prompt bar, so the screen cannot overflow.
-              constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.45),
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    for (final approval in approvals)
-                      ApprovalCard(
-                        key: ValueKey(approval.request.permissionId),
-                        request: approval.request,
-                        sent: approval.sent,
-                        enabled: connected,
-                        onAnswer: (decision, note) => _answer(approval, decision, note),
-                      ),
-                  ],
-                ),
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.55),
+              child: ApprovalCard(
+                key: ValueKey(approvals.first.request.permissionId),
+                request: approvals.first.request,
+                sent: approvals.first.sent,
+                enabled: connected,
+                onAnswer: (decision, note) => _answer(approvals.first, decision, note),
               ),
             ),
+          ],
           SafeArea(
             top: false,
             child: open
@@ -295,6 +319,12 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
         body: Column(
           children: [
             const ConnectionBanner(),
+            if (info != null && open)
+              ApprovalModeStrip(
+                mode: info.approvalMode,
+                onChange: connected ? () => _changeMode(info) : null,
+                onBackToAsk: connected ? () => _setMode(ApprovalModeInfo.ask, null) : null,
+              ),
             Expanded(
               child: TabBarView(
                 children: [
