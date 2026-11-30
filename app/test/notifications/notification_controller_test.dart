@@ -32,6 +32,7 @@ void main() {
   late MemoryPairingStorage pairingStorage;
   late MemoryNotificationSettingsStorage settingsStorage;
   late ProviderContainer container;
+  late DateTime fakeNow;
 
   NotificationController controller() => container.read(notificationControllerProvider);
 
@@ -40,18 +41,47 @@ void main() {
     platform = FakeNotificationPlatform();
     pairingStorage = MemoryPairingStorage(pairing);
     settingsStorage = MemoryNotificationSettingsStorage();
+    fakeNow = DateTime.utc(2026, 11, 29, 15, 20);
     container = ProviderContainer(
       overrides: [
         bridgeClientProvider.overrideWithValue(BridgeClient(connector: bridge.connect, backoff: const [Duration.zero])),
         pairingStorageProvider.overrideWithValue(pairingStorage),
         notificationSettingsStorageProvider.overrideWithValue(settingsStorage),
         notificationPlatformProvider.overrideWithValue(platform),
+        notificationControllerProvider.overrideWith((ref) {
+          final c = NotificationController(ref, now: () => fakeNow);
+          ref.onDispose(c.dispose);
+          return c;
+        }),
       ],
     );
     addTearDown(container.dispose);
     container.read(notificationControllerProvider);
     await settle();
   });
+
+  void askSafeWrite(FakeSocket socket, String id, {String sessionId = 's1', String expiresAt = '2026-11-29T15:28:07.000Z'}) {
+    socket.push({
+      'jsonrpc': '2.0',
+      'id': id,
+      'method': 'session/request_permission',
+      'params': {
+        'sessionId': sessionId,
+        'permissionId': id,
+        'toolCall': {
+          'toolCallId': 'tc_$id',
+          'toolName': 'Write',
+          'title': 'Write hello.txt',
+          'kind': 'edit',
+          'rawInput': {'file_path': r'C:\projeler\kumanda\hello.txt', 'content': 'hi'},
+        },
+        'options': [
+          {'optionId': 'allow', 'name': 'Allow', 'kind': 'allow_once'},
+        ],
+        'expiresAt': expiresAt,
+      },
+    });
+  }
 
   Future<FakeSocket> welcomed({List<Json> sessions = const [], int latestSeq = 0, int replay = 0, int pending = 0}) async {
     final socket = bridge.sockets.last;
@@ -60,14 +90,16 @@ void main() {
     return socket;
   }
 
-  test('foreground service tracks connection drops and reconnects', () async {
+  test('foreground service tracks connection drops and reconnects without leaking token', () async {
     // Initially connecting: "Bağlantı yok".
     expect(platform.serviceUpdates.last.title, S.notifServiceDisconnected);
+    expect(platform.serviceUpdates.every((u) => !u.title.contains(token) && !u.body.contains(token)), isTrue);
 
     final socket = await welcomed(sessions: [_session('s1', 'idle')]);
     expect(platform.serviceUpdates.last.title, S.notifServiceConnected);
     expect(platform.serviceUpdates.last.body, '127.0.0.1:8765');
     expect(platform.serviceUpdates.last.stopLabel, S.notifStop);
+    expect(platform.serviceUpdates.every((u) => !u.title.contains(token) && !u.body.contains(token)), isTrue);
 
     // Drop the socket: service shows "Bağlantı yok", then reconnects and shows "Kumanda bağlı".
     socket.drop();
@@ -112,6 +144,9 @@ void main() {
     expect(shown.title, 'claude · kumanda');
     expect(shown.body, 'Write · ${S.notifSecretFile}');
     expect(shown.body, isNot(contains('SECRET=123')));
+    expect(shown.allowQuickApprove, isFalse);
+    expect(shown.reviewLabel, S.notifReviewInApp);
+    expect(shown.publicText, S.notifLockscreenApproval);
 
     // Resend after reconnect with the same permissionId: must not notify twice.
     socket.drop();
@@ -162,13 +197,15 @@ void main() {
     expect(platform.shownApprovals.map((a) => a.permissionId), ['perm_s2']);
   });
 
-  test('notification Allow and Deny actions answer through BridgeStore', () async {
+  test('notification Allow and Deny actions answer ordinary in-folder approvals through BridgeStore', () async {
     final socket = await welcomed(sessions: [_session('s1', 'running')]);
     controller().setForeground(false);
 
-    socket.askPermission('perm_allow', sessionId: 's1');
-    socket.askPermission('perm_deny', sessionId: 's1');
+    askSafeWrite(socket, 'perm_allow', sessionId: 's1');
+    askSafeWrite(socket, 'perm_deny', sessionId: 's1');
     await settle();
+
+    expect(platform.shownApprovals.every((a) => a.allowQuickApprove), isTrue);
 
     platform.emitAction('perm_allow', 's1', PermissionDecision.allow);
     platform.emitAction('perm_deny', 's1', PermissionDecision.deny);
@@ -180,6 +217,68 @@ void main() {
     final denyReply = socket.sent.firstWhere((m) => m['id'] == 'perm_deny');
     expect((denyReply['result'] as Json)['outcome'], {'outcome': 'selected', 'optionId': 'deny'});
     expect(platform.cancelledApprovals, containsAll(['perm_allow', 'perm_deny']));
+  });
+
+  test('dangerous, mismatched-session, resolved and expired actions are silently ignored', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'running')]);
+    controller().setForeground(false);
+
+    // 1. Dangerous command disables quick approve and rejects forged allow action.
+    socket.push({
+      'jsonrpc': '2.0',
+      'id': 'perm_danger',
+      'method': 'session/request_permission',
+      'params': {
+        'sessionId': 's1',
+        'permissionId': 'perm_danger',
+        'toolCall': {
+          'toolCallId': 'tc_danger',
+          'toolName': 'Bash',
+          'title': 'Bash',
+          'kind': 'execute',
+          'rawInput': {'command': 'rm -rf build'},
+        },
+        'options': [
+          {'optionId': 'allow', 'name': 'Allow', 'kind': 'allow_once'},
+        ],
+        'expiresAt': '2026-11-29T15:28:07.000Z',
+      },
+    });
+    await settle();
+    expect(platform.shownApprovals.single.allowQuickApprove, isFalse);
+    platform.emitAction('perm_danger', 's1', PermissionDecision.allow);
+    await settle();
+    expect(socket.sent.where((m) => m['id'] == 'perm_danger'), isEmpty);
+
+    // 2. Wrong sessionId on action does not answer perm_safe.
+    askSafeWrite(socket, 'perm_safe', sessionId: 's1');
+    await settle();
+    platform.emitAction('perm_safe', 'other_session', PermissionDecision.allow);
+    await settle();
+    expect(socket.sent.where((m) => m['id'] == 'perm_safe'), isEmpty);
+    expect(platform.cancelledApprovals, contains('perm_safe'));
+
+    // 3. Expired approval is ignored silently and notification is cancelled.
+    askSafeWrite(socket, 'perm_expired', sessionId: 's1', expiresAt: '2026-11-29T15:19:00.000Z');
+    await settle();
+    platform.emitAction('perm_expired', 's1', PermissionDecision.allow);
+    await settle();
+    expect(socket.sent.where((m) => m['id'] == 'perm_expired'), isEmpty);
+    expect(platform.cancelledApprovals, contains('perm_expired'));
+
+    // 4. Already resolved on another device is ignored silently and cancels notification.
+    socket.push(
+      _update(1, 's1', {
+        'sessionUpdate': 'permission_resolved',
+        'permissionId': 'perm_safe',
+        'optionId': 'deny',
+        'decidedBy': 'client',
+      }),
+    );
+    await settle();
+    platform.emitAction('perm_safe', 's1', PermissionDecision.allow);
+    await settle();
+    expect(socket.sent.where((m) => m['id'] == 'perm_safe'), isEmpty);
   });
 
   test('turn end and agent error notify only for live events when enabled', () async {
@@ -202,6 +301,7 @@ void main() {
     await settle();
     expect(platform.shownTurns, hasLength(2));
     expect(platform.shownTurns[0].body, '${S.notifTurnCompleted} · 4 sn');
+    expect(platform.shownTurns[0].publicText, S.notifLockscreenTurn);
     expect(platform.shownTurns[1].body, '${S.notifAgentError}: TOKEN=${S.notifRedacted} failed');
 
     // Disable turn notifications: approvals still show, turns do not.

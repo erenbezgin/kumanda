@@ -78,10 +78,18 @@ abstract interface class NotificationPlatform {
     required String body,
     required String approveLabel,
     required String denyLabel,
+    required String reviewLabel,
+    required bool allowQuickApprove,
+    required String publicText,
   });
   Future<void> cancelApproval(String permissionId);
 
-  Future<void> showTurn({required String sessionId, required String title, required String body});
+  Future<void> showTurn({
+    required String sessionId,
+    required String title,
+    required String body,
+    required String publicText,
+  });
   Future<void> cancelAllTransient();
 
   Future<NotificationTapTarget?> takeInitialLaunchTarget();
@@ -175,6 +183,9 @@ class MethodChannelNotificationPlatform implements NotificationPlatform {
     required String body,
     required String approveLabel,
     required String denyLabel,
+    required String reviewLabel,
+    required bool allowQuickApprove,
+    required String publicText,
   }) => _invoke<void>('showApproval', {
     'permissionId': permissionId,
     'sessionId': sessionId,
@@ -182,14 +193,21 @@ class MethodChannelNotificationPlatform implements NotificationPlatform {
     'body': body,
     'approveLabel': approveLabel,
     'denyLabel': denyLabel,
+    'reviewLabel': reviewLabel,
+    'allowQuickApprove': allowQuickApprove,
+    'publicText': publicText,
   });
 
   @override
   Future<void> cancelApproval(String permissionId) => _invoke<void>('cancelApproval', {'permissionId': permissionId});
 
   @override
-  Future<void> showTurn({required String sessionId, required String title, required String body}) =>
-      _invoke<void>('showTurn', {'sessionId': sessionId, 'title': title, 'body': body});
+  Future<void> showTurn({
+    required String sessionId,
+    required String title,
+    required String body,
+    required String publicText,
+  }) => _invoke<void>('showTurn', {'sessionId': sessionId, 'title': title, 'body': body, 'publicText': publicText});
 
   @override
   Future<void> cancelAllTransient() => _invoke<void>('cancelAllTransient');

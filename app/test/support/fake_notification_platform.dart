@@ -14,11 +14,23 @@ class FakeNotificationPlatform implements NotificationPlatform {
   final List<({String title, String body, String stopLabel})> serviceUpdates = [];
   int stopCount = 0;
 
-  final List<({String permissionId, String sessionId, String title, String body, String approveLabel, String denyLabel})>
+  final List<
+    ({
+      String permissionId,
+      String sessionId,
+      String title,
+      String body,
+      String approveLabel,
+      String denyLabel,
+      String reviewLabel,
+      bool allowQuickApprove,
+      String publicText,
+    })
+  >
   shownApprovals = [];
   final List<String> cancelledApprovals = [];
 
-  final List<({String sessionId, String title, String body})> shownTurns = [];
+  final List<({String sessionId, String title, String body, String publicText})> shownTurns = [];
   int cancelAllTransientCount = 0;
 
   NotificationTapTarget? initialLaunchTarget;
@@ -69,6 +81,9 @@ class FakeNotificationPlatform implements NotificationPlatform {
     required String body,
     required String approveLabel,
     required String denyLabel,
+    required String reviewLabel,
+    required bool allowQuickApprove,
+    required String publicText,
   }) async {
     shownApprovals.add((
       permissionId: permissionId,
@@ -77,6 +92,9 @@ class FakeNotificationPlatform implements NotificationPlatform {
       body: body,
       approveLabel: approveLabel,
       denyLabel: denyLabel,
+      reviewLabel: reviewLabel,
+      allowQuickApprove: allowQuickApprove,
+      publicText: publicText,
     ));
   }
 
@@ -86,8 +104,13 @@ class FakeNotificationPlatform implements NotificationPlatform {
   }
 
   @override
-  Future<void> showTurn({required String sessionId, required String title, required String body}) async {
-    shownTurns.add((sessionId: sessionId, title: title, body: body));
+  Future<void> showTurn({
+    required String sessionId,
+    required String title,
+    required String body,
+    required String publicText,
+  }) async {
+    shownTurns.add((sessionId: sessionId, title: title, body: body, publicText: publicText));
   }
 
   @override

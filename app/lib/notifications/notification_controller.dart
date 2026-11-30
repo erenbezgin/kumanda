@@ -13,13 +13,15 @@ import '../protocol/pairing.dart';
 import '../state/bridge_store.dart';
 import '../state/notification_settings.dart';
 import '../state/providers.dart';
+import 'approval_safety.dart';
 import 'notification_format.dart';
 import 'notification_platform.dart';
 
 class NotificationController {
-  NotificationController(this._ref)
+  NotificationController(this._ref, {DateTime Function()? now})
     : _platform = _ref.read(notificationPlatformProvider),
-      _client = _ref.read(bridgeClientProvider) {
+      _client = _ref.read(bridgeClientProvider),
+      _now = now ?? DateTime.now {
     // Ensure BridgeStore subscribes to client.events before we process notifications.
     _ref.read(bridgeStoreProvider);
 
@@ -55,6 +57,7 @@ class NotificationController {
   final Ref _ref;
   final NotificationPlatform _platform;
   final BridgeClient _client;
+  final DateTime Function() _now;
 
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final _navigationTargets = StreamController<NotificationTapTarget>.broadcast();
@@ -166,6 +169,7 @@ class NotificationController {
         _activeApprovalNotifications.add(request.permissionId);
         final ctx = _sessionContext(request.sessionId, agentId: request.agentId);
         final formatted = formatApprovalNotification(request, agentTitle: ctx.agentTitle, cwd: ctx.cwd);
+        final allowQuickApprove = isQuickApproveAllowed(request, cwd: ctx.cwd);
         unawaited(
           _platform.showApproval(
             permissionId: request.permissionId,
@@ -174,6 +178,9 @@ class NotificationController {
             body: formatted.body,
             approveLabel: S.approve,
             denyLabel: S.deny,
+            reviewLabel: S.notifReviewInApp,
+            allowQuickApprove: allowQuickApprove,
+            publicText: S.notifLockscreenApproval,
           ),
         );
       case SessionUpdateReceived(:final notification, :final replayed):
@@ -195,6 +202,7 @@ class NotificationController {
               sessionId: notification.sessionId,
               title: formatted.title,
               body: formatted.body,
+              publicText: S.notifLockscreenTurn,
             ),
           );
         } else if (update is AgentError) {
@@ -205,6 +213,7 @@ class NotificationController {
               sessionId: notification.sessionId,
               title: formatted.title,
               body: formatted.body,
+              publicText: S.notifLockscreenTurn,
             ),
           );
         }
@@ -227,16 +236,19 @@ class NotificationController {
   void _onNotificationAction(NotificationActionEvent action) {
     if (_disposed) return;
     _activeApprovalNotifications.remove(action.permissionId);
+    unawaited(_platform.cancelApproval(action.permissionId));
     final storeState = _ref.read(bridgeStoreProvider);
     final approval = storeState.approvals[action.permissionId];
-    if (approval == null) {
-      unawaited(_platform.cancelApproval(action.permissionId));
-      return;
+    if (approval == null) return;
+    if (approval.request.sessionId != action.sessionId) return;
+    if (approval.sent != null) return;
+    final expiresAt = approval.request.expiresAt;
+    if (expiresAt != null && !expiresAt.isAfter(_now().toUtc())) return;
+    if (action.decision == PermissionDecision.allow) {
+      final cwd = storeState.sessions[approval.request.sessionId]?.cwd ?? '';
+      if (!isQuickApproveAllowed(approval.request, cwd: cwd)) return;
     }
-    final sent = _ref.read(bridgeStoreProvider.notifier).answer(approval, action.decision);
-    if (sent) {
-      unawaited(_platform.cancelApproval(action.permissionId));
-    }
+    _ref.read(bridgeStoreProvider.notifier).answer(approval, action.decision);
   }
 
   void _onNotificationTap(NotificationTapTarget target) {
