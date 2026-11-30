@@ -214,6 +214,10 @@ güncelleyicinin bıraktığı `agy.exe.old.*` kopyaları ve `agy.version.json`)
   - `~/.gemini/antigravity-cli/settings.json`'daki `permissions.ask` kuralları
     (`write_file(*)` vb.) ve `--settings` bayrağı `agy acp`'de bu davranışı
     değiştirmedi.
+- **Okumalar sorulmuyor:** `default` modda agy çalışma alanındaki dosyaları (`.env`
+  dahil) onay istemeden okuyor; yalnızca düzenleme, komut ve çalışma alanı dışı okuma
+  soruluyor (AŞAMA 5 testi). Köprünün onay kuralları agent'ın sormadığı işlemlere
+  uygulanamaz.
 - **Diğer bildirimler:** `usage_update`, `session_info_update` (otomatik başlık),
   `config_option_update`, `available_commands_update`; köprü bunları göstermiyor.
 
