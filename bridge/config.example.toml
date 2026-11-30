@@ -13,9 +13,10 @@
 allowed_roots = []
 
 [server]
-# Varsayılan: yalnızca bu bilgisayardan erişim. Telefondan erişmek için LAN veya
-# Tailscale IP'si verin; o zaman tek koruma token'dır, yalnızca güvendiğiniz
-# ağlarda yapın.
+# Varsayılan: yalnızca bu bilgisayardan erişim (USB/adb reverse ile telefon da).
+# Her yerden erişim için bunu değiştirmeyin, köprüyü --tailscale ile başlatın
+# (aşağıdaki [tailscale]). LAN IP'si verirseniz bağlantı şifresizdir ve tek koruma
+# token'dır; yalnızca güvendiğiniz ağlarda yapın.
 host = "127.0.0.1"
 port = 8765
 

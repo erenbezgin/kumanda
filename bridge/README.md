@@ -62,6 +62,9 @@ allowed_roots = ["C:/Users/ben/projeler"]
 | `codex.cli_path` | boş (otomatik) | `codex.exe` yolu. Boşsa PATH, npm paketi, masaüstü uygulaması sırasıyla aranır. |
 | `gemini.cli_path` / `gemini.node_path` | boş (otomatik) | `gemini.js` (ya da exe) ve onu çalıştıracak `node.exe` |
 | `antigravity.cli_path` | boş (otomatik) | `agy.exe` yolu. Boşsa `~/.gemini/bin/agy.exe`, sonra PATH. |
+| `tailscale.https_port` / `tailscale.local_port` | `443` / `8766` | `--tailscale` ile: tailnet'teki HTTPS portu (443, 8443, 10000) ve `tailscale serve`'ün bağlandığı yerel port |
+| `tailscale.allowed_logins` | `[]` | Tailscale üzerinden bağlanabilecek hesaplar; boşsa bilgisayarın kendi Tailscale hesabı |
+| `tailscale.cli_path` / `verify_peer` / `wait_seconds` | boş / `true` / `60` | `tailscale.exe` yolu, yerel portun gerçekten Tailscale servisinden geldiği kontrolü, oturum açılışında Tailscale'i bekleme süresi |
 | `approvals.max_mode` | `all` | Telefondan seçilebilecek en otomatik onay modu: `ask`, `edits`, `all` |
 | `approvals.never_auto_commands` / `never_auto_paths` | `[]` | Her modda sorulacak ek komutlar (regex) ve dosyalar (glob) |
 | `permissions.timeout_seconds` | `600` | Cevapsız onay bu sürenin sonunda otomatik reddedilir |
@@ -86,11 +89,15 @@ cd bridge
 |---|---|
 | `--config YOL` | Başka bir config dosyası kullan |
 | `--host` / `--port` | Config'teki adresi geçersiz kıl |
+| `--tailscale` | `tailscale serve` ile tailnet içinde `https://<makine>.<tailnet>.ts.net` olarak yayınla (aşağıda) |
 | `--qr` | QR kodu ve eşleştirme adresini tekrar göster |
 | `--rotate-token` | Yeni token üret. Eşleşmiş cihazlar yeniden eşleşmeli. |
 | `--log-level debug` | Ayrıntılı log (CLI'ın stderr çıktısı dahil) |
+| `--log-file YOL` | Logları dosyaya yaz (otomatik başlatmada `.data/bridge.log`) |
+| `install-autostart` / `uninstall-autostart` | Windows açılınca pencere açmadan başlatmayı kur / kaldır (aşağıda) |
 
-Kapatmak için `Ctrl+C`. Köprü kapanırken açık oturumları ve agent süreçlerini kapatır.
+Kapatmak için `Ctrl+C` (ya da `Ctrl+Break`, konsolu kapatmak). Köprü kapanırken açık oturumları
+ve agent süreçlerini kapatır, `--tailscale` ile eklediği serve ayarını geri alır.
 uvicorn'un `--reload`/`--workers` modlarıyla çalıştırmayın: Windows'ta o modlar agent
 süreçlerini başlatamayan bir event loop'a geçer.
 
@@ -113,21 +120,101 @@ yeniden gelir.
 ## Telefondan erişim
 
 Köprü varsayılan olarak yalnızca `127.0.0.1`'i dinler, yani dışarıdan erişilemez.
-Telefona açmanın yolları, güvenliden riskliye:
+Telefona açmanın yolları, önerilenden riskliye:
 
-1. **USB ile (adb):** `adb reverse tcp:8765 tcp:8765`. Telefon `127.0.0.1:8765`'e
-   bağlanır, köprü yine yalnızca yerel adresi dinler.
-2. **Tailscale gibi şifreli bir VPN:** `server.host`'u bilgisayarın Tailscale IP'si
-   yapın.
-3. **Yerel ağ (LAN) IP'si:** Bağlantı `ws://`, yani **şifresizdir**. Token dahil her
-   şey ağda düz metin gider. Yalnızca güvendiğiniz bir ağda kullanın.
+1. **Tailscale (`--tailscale`, önerilen):** her yerden (mobil veri dahil), TLS ile,
+   hiçbir port açmadan. Köprü yine yalnızca `127.0.0.1`'i dinler. Aşağıda.
+2. **USB ile (adb):** `adb reverse tcp:8765 tcp:8765`. Telefon `127.0.0.1:8765`'e bağlanır.
+3. **Yerel ağ (LAN) IP'si:** `server.host`'u LAN IP'si yapın. Bağlantı `ws://`, yani
+   **şifresizdir**; token dahil her şey ağda düz metin gider. Yalnızca güvendiğiniz bir
+   ağda kullanın. `127.0.0.1` dışında bir adres dinlenirken köprü başlangıçta uyarı verir.
 
-`127.0.0.1` dışında bir adres dinlenirken köprü başlangıçta uyarı verir.
+Uygulama bir köprünün bütün adreslerini saklar ve her bağlanışta sırayla dener: önce
+Tailscale (wss), sonra yerel adres. Yani evde USB ile, dışarıda Tailscale ile aynı
+eşleştirme çalışır.
+
+### Tailscale kurulumu
+
+Bir kerelik:
+
+1. **Bilgisayara** Tailscale'i kurun (<https://tailscale.com/download/windows>) ve görev
+   çubuğundaki simgeden giriş yapın.
+2. **Telefona** Tailscale uygulamasını kurun ve **aynı hesapla** giriş yapın.
+3. Yönetim panelinde <https://login.tailscale.com/admin/dns>:
+   - **MagicDNS**'i açın (bilgisayara `<makine>.<tailnet>.ts.net` adı verir),
+   - sayfanın altındaki **HTTPS Certificates** bölümünde **Enable HTTPS** deyin.
+4. Kontrol: bilgisayarda `tailscale status` her iki cihazı da göstermeli.
+
+Sonra köprüyü Tailscale ile başlatın ve **QR'ı yeniden okutun** (yeni QR Tailscale
+adresini de taşır):
+
+```powershell
+.venv\Scripts\python -m kumanda_bridge --tailscale --qr
+```
+
+Köprü başlarken:
+
+- `tailscale.exe`'yi bulur (PATH, sonra `C:\Program Files\Tailscale\`), Tailscale'in
+  çalıştığını, giriş yapıldığını, MagicDNS'in ve HTTPS sertifikalarının açık olduğunu
+  kontrol eder. Bir sorun varsa ne olduğunu ve nasıl düzeltileceğini yazıp çıkar (kod 3).
+- `127.0.0.1:8766`'yı (`tailscale.local_port`) ayrıca dinler ve
+  `tailscale serve --bg --https=443 http://127.0.0.1:8766` ayarını yapar. Adres
+  `https://<makine>.<tailnet>.ts.net/`, WebSocket `wss://<makine>.<tailnet>.ts.net/ws`.
+  Sertifikayı Tailscale alır ve yeniler.
+- 443 başka bir serve ayarına aitse ona dokunmaz; hata verip `https_port = 8443`
+  önerir. Tailnet'iniz serve'ü ilk kez kullanıyorsa Tailscale bir onay bağlantısı
+  verebilir; köprü bu bağlantıyı gösterir.
+- Kapanırken eklediği serve ayarını kaldırır. Köprü zorla kapatılırsa (Görev
+  Yöneticisi, elektrik kesintisi) ayar kalır; bir sonraki `--tailscale` başlangıcı onu
+  tanır ve kapanışta yine kaldırır. Elle kaldırmak için:
+  `tailscale serve --https=443 off`.
+
+Funnel (internete açma) **kullanılmaz**; adres yalnızca tailnet'inizdeki cihazlardan
+görünür.
+
+### Windows açılınca kendiliğinden başlatma
+
+```powershell
+.venv\Scripts\python -m kumanda_bridge --tailscale install-autostart
+.venv\Scripts\python -m kumanda_bridge uninstall-autostart
+```
+
+`install-autostart`, Görev Zamanlayıcı'ya **bu Windows kullanıcısı oturum açınca, 30 sn
+sonra**, `pythonw.exe` ile (pencere açmadan) köprüyü başlatan `kumanda-bridge` görevini
+ekler. Verdiğiniz `--config`, `--tailscale`, `--host`, `--port`, `--log-level`
+seçenekleri göreve yazılır; config önce kontrol edilir. Yönetici izni gerekmez, görev
+normal haklarla çalışır. Loglar `.data/bridge.log`'a gider (5 MB'ı geçince
+`bridge.log.1` olur). Tailscale oturum açılışında henüz hazır değilse köprü en fazla
+`tailscale.wait_seconds` (60) saniye bekler.
+
+- Hemen başlatmak: `schtasks /Run /TN kumanda-bridge`
+- Durdurmak: Görev Yöneticisi → Ayrıntılar → `pythonw.exe` (köprüye ait olanı) → Görevi sonlandır.
+  Zorla kapatıldığı için serve ayarı kalır; yukarıda anlatıldığı gibi sonraki başlangıç
+  onu kullanır.
+- Görev çalışırken köprüyü elle de başlatırsanız ikincisi "port kullanımda" diye çıkar.
+
+**Bilgisayar uyku modundayken (ya da kapalıyken, oturum açılmamışken) köprüye
+bağlanılamaz.** Uzaktan kullanacaksanız Windows'un güç ayarlarında uykuyu kapatın ya da
+uzatın.
 
 ## Güvenlik modeli
 
 - **Token:** 256 bit, rastgele, sabit zamanlı karşılaştırılır. URL'de taşınmaz,
-  bağlantının ilk mesajında (`initialize`) gönderilir.
+  bağlantının ilk mesajında (`initialize`) gönderilir. Tailscale ile de aynen gerekir.
+- **Tailscale:** bağlantı tailnet içinde uçtan uca şifreli, üstüne Tailscale'in
+  sertifikasıyla TLS (uygulama sertifikayı tam doğrular). İki ek katman:
+  - **Hesap kontrolü:** `tailscale serve` her isteğe bağlanan cihazın sahibini
+    `Tailscale-User-Login` başlığıyla ekler (istemcinin gönderdiği sahte başlığı siler).
+    Köprü yalnızca `tailscale.allowed_logins`'teki hesapları (boşsa bilgisayarın kendi
+    Tailscale hesabını) kabul eder; tailnet'inize eklediğiniz başka birinin cihazı
+    token'ı bilse bile bağlanamaz. Etiketli (tagged) cihazlardan ve Funnel'dan gelen
+    isteklerde bu başlık olmadığı için onlar da reddedilir.
+  - **Başlıklara yalnızca serve portunda güvenilir:** başlıklar yalnızca
+    `tailscale.local_port`'a gelen bağlantılarda okunur; normal port (`8765`, adb)
+    onlara hiç bakmaz. Serve portuna gelen bağlantının da gerçekten Tailscale servisi
+    (`tailscaled`) tarafından açıldığı Windows TCP tablosundan kontrol edilir
+    (`verify_peer`); bilgisayardaki başka bir program o porta sahte başlıkla
+    bağlanamaz.
 - **`allowed_roots`:** Oturumun **başlatıldığı** klasörü sınırlar. Kontrol gerçek
   yollarla yapılır: `..`, junction ve symlink ile dışarı çıkılamaz,
   `C:\projeler-baska` gibi önek benzerlikleri geçmez. Bu bir sandbox değildir. Claude'un
@@ -169,9 +256,12 @@ Telefona açmanın yolları, güvenliden riskliye:
 | Test dosyası | Kapsam |
 |---|---|
 | `test_schema.py` | SDK mesajlarının ortak şemaya dönüşümü, `cancelled_by_user` kuralı, onay seçenekleri |
-| `test_security.py` | Token üretimi ve kontrolü, eşleştirme adresi |
+| `test_security.py` | Token üretimi ve kontrolü, eşleştirme adresi (Tailscale + yerel) |
+| `test_tailscale.py` | Sahte `tailscale` CLI çıktılarıyla: durum okuma, kurulu değil / giriş yok / MagicDNS ya da HTTPS kapalı / eski sürüm mesajları, serve ayarını ekleme, kalıntıyı sahiplenme, başkasınınkine dokunmama, kapanışta kaldırma, oturum açılışında bekleme |
+| `test_peer.py` | Yerel bir TCP bağlantısının sahibi olan sürecin (gerçek Windows çağrılarıyla) ve servis PID'inin bulunması |
+| `test_autostart.py` | Görev Zamanlayıcı XML'i, `install-autostart`'ın seçenekleri aktarması, gerçek `schtasks` ile kurup kaldırma (geçici bir görev adıyla) |
 | `test_config.py` | `allowed_roots` (önek, `..`, junction, boş liste), config doğrulama, `cli_path` bulma |
-| `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar. Sahte agent kullanır. |
+| `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar; Tailscale portunda hesap kontrolü, normal portta başlıkların yok sayılması. Sahte agent kullanır. |
 | `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
 | `test_proctree.py` | Job Object ile alt süreç ağacının (öksüz kalanlar dahil) sonlandırılması |
 | `test_agents.py` | Agent CLI'larının bulunması (Codex arama sırası, Gemini'nin node ile başlatılması, agy ve giriş kontrolü), backend'ler ve durumları |
@@ -239,7 +329,11 @@ Chrome) ile bir kullanıcı gibi kullanır:
 | `session/new` → `-32001` | Klasör `allowed_roots` içinde değil ya da liste boş |
 | pip büyük bir indirmede takılıyor | `requirements.txt` ile kurun (sdist kullanır) |
 | pytest `INTERNALERROR … _str_cache` | Python 3.10.0 hatası. venv'i Python 3.12 ile kurun. |
-| Port kullanımda | `--port 8766` |
+| Port kullanımda / "dinlenemiyor" | Köprü zaten çalışıyor olabilir (otomatik başlatma?); ya da `--port 8775` |
+| `Tailscale kullanılamıyor: …` | Mesajdaki "Düzeltme" satırını uygulayın; README → Tailscale kurulumu |
+| Telefon Tailscale adresine bağlanamıyor | Telefonda Tailscale açık ve aynı hesapta mı? `tailscale serve status` köprünün ayarını gösteriyor mu? Bilgisayar uykuda mı? |
+| Log: `Tailscale bağlantısı reddedildi: … izin verilmiyor` | Telefondaki Tailscale hesabı farklı; aynı hesapla girin ya da `tailscale.allowed_logins`'e ekleyin |
+| Otomatik başlatılan köprünün çıktısı | `.data/bridge.log` |
 
 ## Kod yapısı
 
@@ -248,6 +342,10 @@ kumanda_bridge/
   __main__.py        komut satırı, başlangıç
   config.py          config.toml, allowed_roots, cli_path bulma
   security.py        token, QR eşleştirme
+  tailscale.py       tailscale CLI: durum kontrolü, serve ayarını ekleme/kaldırma
+  identity.py        Tailscale portunda hesap kontrolü (Tailscale-User-Login)
+  peer.py            yerel bir bağlantıyı açan süreç (tailscaled mi?)
+  autostart.py       oturum açılışında başlatma görevi (Görev Zamanlayıcı)
   rules.py           onay modları için kural motoru (otomatik onay / her zaman sor)
   agents.py          agent'lar ve backend'leri: CLI'ları bulma, durumları (available / not_installed / not_logged_in)
   catalog.py         backend başına model ve effort listeleri (CLI'dan, yoksa bilinen liste)
