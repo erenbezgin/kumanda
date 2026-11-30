@@ -15,38 +15,39 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private var notificationChannel: MethodChannel? = null
+    private var methodChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleNotificationIntent(intent)
+        handleTapIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleNotificationIntent(intent)
+        handleTapIntent(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        NotificationHelper.ensureChannels(this)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NotificationBridge.CHANNEL_NAME)
-        channel.setMethodCallHandler(::onMethodCall)
-        notificationChannel = channel
+        methodChannel = channel
         NotificationBridge.attach(channel)
+        channel.setMethodCallHandler(::handleMethodCall)
     }
 
     override fun onDestroy() {
-        notificationChannel?.let {
+        methodChannel?.let {
             it.setMethodCallHandler(null)
             NotificationBridge.detach(it)
         }
-        notificationChannel = null
+        methodChannel = null
         super.onDestroy()
     }
 
-    private fun handleNotificationIntent(intent: Intent?) {
+    private fun handleTapIntent(intent: Intent?) {
         if (intent == null) return
         val sessionId = intent.getStringExtra(NotificationHelper.EXTRA_SESSION_ID) ?: return
         val permissionId = intent.getStringExtra(NotificationHelper.EXTRA_PERMISSION_ID)
@@ -55,7 +56,7 @@ class MainActivity : FlutterActivity() {
         NotificationBridge.dispatchTap(sessionId, permissionId)
     }
 
-    private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "startService", "updateService" -> {
                 val title = call.argument<String>("title") ?: "Kumanda bağlı"
@@ -69,43 +70,39 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
             "showApproval" -> {
-                val permissionId = call.argument<String>("permissionId")
-                val sessionId = call.argument<String>("sessionId")
+                val permissionId = call.argument<String>("permissionId") ?: ""
+                val sessionId = call.argument<String>("sessionId") ?: ""
                 val title = call.argument<String>("title") ?: ""
                 val body = call.argument<String>("body") ?: ""
                 val approveLabel = call.argument<String>("approveLabel") ?: "Onayla"
                 val denyLabel = call.argument<String>("denyLabel") ?: "Reddet"
-                if (permissionId.isNullOrEmpty() || sessionId.isNullOrEmpty()) {
-                    result.error("invalid_args", "permissionId and sessionId are required", null)
-                    return
+                if (permissionId.isNotEmpty() && sessionId.isNotEmpty()) {
+                    NotificationHelper.showApprovalNotification(
+                        this,
+                        permissionId = permissionId,
+                        sessionId = sessionId,
+                        title = title,
+                        body = body,
+                        approveLabel = approveLabel,
+                        denyLabel = denyLabel,
+                    )
                 }
-                NotificationHelper.showApprovalNotification(
-                    this,
-                    permissionId = permissionId,
-                    sessionId = sessionId,
-                    title = title,
-                    body = body,
-                    approveLabel = approveLabel,
-                    denyLabel = denyLabel,
-                )
                 result.success(null)
             }
             "cancelApproval" -> {
-                val permissionId = call.argument<String>("permissionId")
-                if (!permissionId.isNullOrEmpty()) {
+                val permissionId = call.argument<String>("permissionId") ?: ""
+                if (permissionId.isNotEmpty()) {
                     NotificationHelper.cancelApproval(this, permissionId)
                 }
                 result.success(null)
             }
             "showTurn" -> {
-                val sessionId = call.argument<String>("sessionId")
+                val sessionId = call.argument<String>("sessionId") ?: ""
                 val title = call.argument<String>("title") ?: ""
                 val body = call.argument<String>("body") ?: ""
-                if (sessionId.isNullOrEmpty()) {
-                    result.error("invalid_args", "sessionId is required", null)
-                    return
+                if (sessionId.isNotEmpty()) {
+                    NotificationHelper.showTurnNotification(this, sessionId, title, body)
                 }
-                NotificationHelper.showTurnNotification(this, sessionId = sessionId, title = title, body = body)
                 result.success(null)
             }
             "cancelAllTransient" -> {
@@ -116,13 +113,7 @@ class MainActivity : FlutterActivity() {
                 result.success(NotificationBridge.takePendingTap())
             }
             "getPermissionStatus" -> {
-                result.success(
-                    mapOf(
-                        "notificationsGranted" to areNotificationsGranted(),
-                        "needsNotificationPermission" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU),
-                        "ignoringBatteryOptimizations" to isIgnoringBatteryOptimizations(),
-                    ),
-                )
+                result.success(permissionStatus())
             }
             "requestNotificationPermission" -> {
                 requestNotificationPermission(result)
@@ -139,23 +130,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun areNotificationsGranted(): Boolean {
+    private fun permissionStatus(): Map<String, Boolean> {
         val manager = getSystemService(NotificationManager::class.java)
-        val enabled = manager?.areNotificationsEnabled() ?: true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return enabled && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val channelEnabled = manager?.areNotificationsEnabled() ?: true
+        val needsRuntime = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val runtimeGranted = if (needsRuntime) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
         }
-        return enabled
-    }
-
-    private fun isIgnoringBatteryOptimizations(): Boolean {
-        val power = getSystemService(PowerManager::class.java) ?: return false
-        return power.isIgnoringBatteryOptimizations(packageName)
+        val power = getSystemService(PowerManager::class.java)
+        val ignoringBattery = power?.isIgnoringBatteryOptimizations(packageName) ?: true
+        return mapOf(
+            "notificationsGranted" to (channelEnabled && runtimeGranted),
+            "needsNotificationPermission" to needsRuntime,
+            "ignoringBatteryOptimizations" to ignoringBattery,
+        )
     }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            result.success(areNotificationsGranted())
+            result.success(true)
             return
         }
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
@@ -185,29 +180,24 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun openNotificationSettings() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            }
-        } else {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         }
         try {
             startActivity(intent)
         } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            startActivity(fallback)
         }
     }
 
     private fun requestIgnoreBatteryOptimizations() {
-        val direct = Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:$packageName"),
-        )
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
         try {
             startActivity(direct)
         } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            startActivity(fallback)
         }
     }
 
