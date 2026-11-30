@@ -67,7 +67,8 @@ String prettyJson(Object? value) => const JsonEncoder.withIndent('  ').convert(v
 /// The most telling part of a tool's input: the command, the new file content, the edit.
 String toolInputPreview(ToolCall call) {
   final input = call.rawInput;
-  final command = input['command'];
+  // Claude, Codex and Gemini CLI say `command`; agy says `CommandLine`.
+  final command = input['command'] ?? input['CommandLine'] ?? input['commandLine'];
   if (command is String) return command;
   final content = input['content'];
   if (content is String) return content;

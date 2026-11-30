@@ -159,6 +159,23 @@ void main() {
     expect(find.byKey(ApprovalCard.contentKey), findsOneWidget);
   });
 
+  testWidgets("agy's command shows as the command, not its JSON input", (tester) async {
+    final command = PermissionRequest.fromRpc('perm_cmd', {
+      'sessionId': 's',
+      'toolCall': {
+        'toolCallId': 'c',
+        'toolName': 'run_command',
+        'title': 'Get-ChildItem',
+        'kind': 'execute',
+        'rawInput': {'CommandLine': 'Get-ChildItem -Recurse', 'WaitMsBeforeAsync': 5000},
+      },
+      'expiresAt': expiresAt.toIso8601String(),
+    });
+    await show(tester, request: command);
+    expect(find.text('Get-ChildItem -Recurse'), findsOneWidget);
+    expect(find.textContaining('WaitMsBeforeAsync'), findsNothing);
+  });
+
   testWidgets('says why an approval mode did not approve it', (tester) async {
     await show(tester, request: agyEdit(blocked: 'gizli bir dosya'));
     expect(find.text(S.autoBlocked('gizli bir dosya')), findsOneWidget);
