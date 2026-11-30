@@ -84,6 +84,9 @@ cd bridge
 
 İlk çalıştırmada rastgele bir erişim token'ı üretilir (`.data/token`) ve terminale bir
 **QR kod** ile eşleştirme adresi basılır. Token olmadan bağlantı kabul edilmez.
+"Eşleştirme adresi" satırında token maskelidir (`#token=••••`); tam adres yalnızca
+`--show-url` ile yazılır. Log dosyasına (`--log-file`, otomatik başlatma) QR ve token hiçbir
+zaman yazılmaz, yalnızca maskeli adres.
 
 | Seçenek | |
 |---|---|
@@ -91,7 +94,9 @@ cd bridge
 | `--host` / `--port` | Config'teki adresi geçersiz kıl |
 | `--tailscale` | `tailscale serve` ile tailnet içinde `https://<makine>.<tailnet>.ts.net` olarak yayınla (aşağıda) |
 | `--qr` | QR kodu ve eşleştirme adresini tekrar göster |
-| `--rotate-token` | Yeni token üret. Eşleşmiş cihazlar yeniden eşleşmeli. |
+| `--show-url` | Eşleştirme adresini token'ıyla tam yaz (elle giriş için; ekranı paylaşmayın) |
+| `--rotate-token` | Başlarken yeni token üret. Eşleşmiş cihazlar yeniden eşleşmeli. |
+| `rotate-token` | Köprüyü başlatmadan yeni token üret ve yeni QR'ı göster (`--tailscale` ile Tailscale adresi de). Eski token hemen geçersiz olur; **çalışan köprü** (otomatik başlatılan dahil) birkaç saniye içinde yeni token'a geçer ve bağlı cihazları keser. |
 | `--log-level debug` | Ayrıntılı log (CLI'ın stderr çıktısı dahil) |
 | `--log-file YOL` | Logları dosyaya yaz (otomatik başlatmada `.data/bridge.log`) |
 | `install-autostart` / `uninstall-autostart` | Windows açılınca pencere açmadan başlatmayı kur / kaldır (aşağıda) |
@@ -334,6 +339,12 @@ Chrome) ile bir kullanıcı gibi kullanır:
 | Telefon Tailscale adresine bağlanamıyor | Telefonda Tailscale açık ve aynı hesapta mı? `tailscale serve status` köprünün ayarını gösteriyor mu? Bilgisayar uykuda mı? |
 | Log: `Tailscale bağlantısı reddedildi: … izin verilmiyor` | Telefondaki Tailscale hesabı farklı; aynı hesapla girin ya da `tailscale.allowed_logins`'e ekleyin |
 | Otomatik başlatılan köprünün çıktısı | `.data/bridge.log` |
+| Telefon Tailscale'de görünüyor ama bağlanamıyor; `tailscale netcheck` "forcibly closed" / UDP yok diyor | Okul, kütüphane, şirket ve otel ağları Tailscale'in bağlantısını engelleyebilir. Bilgisayarı telefonun hotspot'una ya da ev ağına bağlayın. |
+| Token sızmış olabilir | `python -m kumanda_bridge rotate-token --tailscale`, sonra telefonda yeniden eşleştirin |
+
+**Log ya da ekran görüntüsü paylaşırken token'ı paylaşmayın.** Loglarda token yoktur ama
+`--show-url` çıktısında, QR kodunda ve `.data/token` dosyasında vardır. Yanlışlıkla
+paylaştıysanız `rotate-token` ile yenileyin.
 
 ## Kod yapısı
 
