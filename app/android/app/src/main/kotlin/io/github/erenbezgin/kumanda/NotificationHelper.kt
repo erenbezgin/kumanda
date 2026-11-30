@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 
 object NotificationHelper {
@@ -57,6 +58,7 @@ object NotificationHelper {
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         manager.createNotificationChannel(serviceChannel)
@@ -69,6 +71,26 @@ object NotificationHelper {
 
     fun turnNotificationId(sessionId: String): Int =
         1_000_000 + (sessionId.hashCode() and 0x7FFFFFFF) % 900_000
+
+    private fun buildPublicNotification(
+        context: Context,
+        channelId: String,
+        text: String,
+        category: String,
+    ): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        return builder
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("kumanda")
+            .setContentText(text)
+            .setCategory(category)
+            .build()
+    }
 
     fun buildForegroundNotification(
         context: Context,
@@ -131,13 +153,18 @@ object NotificationHelper {
         body: String,
         approveLabel: String,
         denyLabel: String,
+        reviewLabel: String,
+        allowQuickApprove: Boolean,
+        publicText: String,
     ) {
         ensureChannels(context)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val id = approvalNotificationId(permissionId)
+        val approvalUri = Uri.parse("kumanda://approval/${Uri.encode(sessionId)}/${Uri.encode(permissionId)}")
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            data = approvalUri
             putExtra(EXTRA_SESSION_ID, sessionId)
             putExtra(EXTRA_PERMISSION_ID, permissionId)
         }
@@ -148,34 +175,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val approveIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-            action = ACTION_APPROVE
-            putExtra(EXTRA_PERMISSION_ID, permissionId)
-            putExtra(EXTRA_SESSION_ID, sessionId)
-        }
-        val approvePending = PendingIntent.getBroadcast(
-            context,
-            id * 2,
-            approveIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val denyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-            action = ACTION_DENY
-            putExtra(EXTRA_PERMISSION_ID, permissionId)
-            putExtra(EXTRA_SESSION_ID, sessionId)
-        }
-        val denyPending = PendingIntent.getBroadcast(
-            context,
-            id * 2 + 1,
-            denyIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
         val icon = Icon.createWithResource(context, R.drawable.ic_notification)
-        val approveAction = Notification.Action.Builder(icon, approveLabel, approvePending).build()
-        val denyAction = Notification.Action.Builder(icon, denyLabel, denyPending).build()
-
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL_APPROVALS)
         } else {
@@ -183,7 +183,7 @@ object NotificationHelper {
             Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH)
         }
 
-        val notification = builder
+        builder
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -192,12 +192,49 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildPublicNotification(context, CHANNEL_APPROVALS, publicText, Notification.CATEGORY_MESSAGE))
             .setContentIntent(tapPending)
-            .addAction(approveAction)
-            .addAction(denyAction)
-            .build()
 
-        manager.notify(id, notification)
+        if (allowQuickApprove) {
+            val approveIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = ACTION_APPROVE
+                data = approvalUri
+                putExtra(EXTRA_PERMISSION_ID, permissionId)
+                putExtra(EXTRA_SESSION_ID, sessionId)
+            }
+            val approvePending = PendingIntent.getBroadcast(
+                context,
+                id * 2,
+                approveIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val denyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = ACTION_DENY
+                data = approvalUri
+                putExtra(EXTRA_PERMISSION_ID, permissionId)
+                putExtra(EXTRA_SESSION_ID, sessionId)
+            }
+            val denyPending = PendingIntent.getBroadcast(
+                context,
+                id * 2 + 1,
+                denyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val approveActionBuilder = Notification.Action.Builder(icon, approveLabel, approvePending)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                approveActionBuilder.setAuthenticationRequired(true)
+            }
+            val approveAction = approveActionBuilder.build()
+            val denyAction = Notification.Action.Builder(icon, denyLabel, denyPending).build()
+            builder.addAction(approveAction).addAction(denyAction)
+        } else {
+            val reviewAction = Notification.Action.Builder(icon, reviewLabel, tapPending).build()
+            builder.addAction(reviewAction)
+        }
+
+        manager.notify(id, builder.build())
     }
 
     fun showTurnNotification(
@@ -205,6 +242,7 @@ object NotificationHelper {
         sessionId: String,
         title: String,
         body: String,
+        publicText: String,
     ) {
         ensureChannels(context)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -212,6 +250,7 @@ object NotificationHelper {
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            data = Uri.parse("kumanda://turn/${Uri.encode(sessionId)}")
             putExtra(EXTRA_SESSION_ID, sessionId)
         }
         val tapPending = PendingIntent.getActivity(
@@ -234,6 +273,9 @@ object NotificationHelper {
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildPublicNotification(context, CHANNEL_TURNS, publicText, Notification.CATEGORY_STATUS))
             .setContentIntent(tapPending)
             .build()
 

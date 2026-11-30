@@ -76,6 +76,9 @@ class MainActivity : FlutterActivity() {
                 val body = call.argument<String>("body") ?: ""
                 val approveLabel = call.argument<String>("approveLabel") ?: "Onayla"
                 val denyLabel = call.argument<String>("denyLabel") ?: "Reddet"
+                val reviewLabel = call.argument<String>("reviewLabel") ?: "Uygulamada incele"
+                val allowQuickApprove = call.argument<Boolean>("allowQuickApprove") ?: false
+                val publicText = call.argument<String>("publicText") ?: "Onay bekliyor"
                 if (permissionId.isNotEmpty() && sessionId.isNotEmpty()) {
                     NotificationHelper.showApprovalNotification(
                         this,
@@ -85,6 +88,9 @@ class MainActivity : FlutterActivity() {
                         body = body,
                         approveLabel = approveLabel,
                         denyLabel = denyLabel,
+                        reviewLabel = reviewLabel,
+                        allowQuickApprove = allowQuickApprove,
+                        publicText = publicText,
                     )
                 }
                 result.success(null)
@@ -100,8 +106,9 @@ class MainActivity : FlutterActivity() {
                 val sessionId = call.argument<String>("sessionId") ?: ""
                 val title = call.argument<String>("title") ?: ""
                 val body = call.argument<String>("body") ?: ""
+                val publicText = call.argument<String>("publicText") ?: "Tur bildirimi"
                 if (sessionId.isNotEmpty()) {
-                    NotificationHelper.showTurnNotification(this, sessionId, title, body)
+                    NotificationHelper.showTurnNotification(this, sessionId, title, body, publicText)
                 }
                 result.success(null)
             }

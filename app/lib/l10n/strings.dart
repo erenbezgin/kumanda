@@ -368,6 +368,9 @@ abstract final class S {
 
   static const notifSecretFile = 'gizli dosya';
   static const notifRedacted = '[GİZLİ]';
+  static const notifLockscreenApproval = 'Onay bekliyor';
+  static const notifLockscreenTurn = 'Tur bildirimi';
+  static const notifReviewInApp = 'Uygulamada incele';
   static const notifTurnCompleted = 'Tur tamamlandı';
   static const notifTurnFailed = 'Tur hata ile bitti';
   static const notifAgentError = 'Agent hatası';
