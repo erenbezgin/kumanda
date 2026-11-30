@@ -2,8 +2,8 @@
 
 Köprü ile istemciler (telefon uygulaması, HTML test sayfası) arasındaki WebSocket
 protokolü. Mesajlar **JSON-RPC 2.0** biçimindedir ve adlar **ACP (Agent Client
-Protocol)** kavramlarından alınmıştır. Her agent adapter'ı (şimdilik Claude; ileride
-Gemini, Codex, agy) kendi olaylarını bu tek şemaya çevirir. İstemci hangi agent'ın
+Protocol)** kavramlarından alınmıştır. Her agent adapter'ı (Claude, Codex, Gemini CLI,
+Antigravity `agy`) kendi olaylarını bu tek şemaya çevirir. İstemci hangi agent'ın
 çalıştığını bilmek zorunda kalmaz.
 
 Aşağıda her öğe iki gruptan birine girer:
@@ -59,14 +59,24 @@ Cevap:
   "protocolVersion": 1,
   "agentInfo": {"name": "kumanda-bridge", "title": "kumanda bridge", "version": "0.1.0"},
   "agents": [
-    {"id": "claude", "title": "Claude Code", "status": "available", "message": "Hazır"},
-    {"id": "codex", "title": "Codex", "status": "available", "message": "Hazır"},
-    {"id": "gemini", "title": "Gemini CLI", "status": "not_logged_in",
-     "message": "GEMINI_API_KEY ayarlanmamış. …"}],
+    {"id": "claude", "title": "Claude Code", "status": "available", "message": "Hazır",
+     "defaultBackend": "claude-code",
+     "backends": [{"id": "claude-code", "title": "Claude Code", "status": "available", "message": "Hazır",
+                   "models": [{"id": "opus", "name": "Opus 5.5", "description": "…",
+                               "efforts": ["low", "medium", "high", "xhigh", "max"], "defaultEffort": null}],
+                   "defaultModel": null, "modelsSource": "cli"}]},
+    {"id": "codex", "title": "Codex", "status": "available", "message": "Hazır", "defaultBackend": "codex-cli",
+     "backends": [ … ]},
+    {"id": "gemini", "title": "Gemini", "status": "available", "message": "Hazır",
+     "defaultBackend": "antigravity",
+     "backends": [{"id": "gemini-cli", "title": "Gemini CLI", "status": "not_logged_in",
+                   "message": "GEMINI_API_KEY ayarlanmamış. …", "models": [ … ], …},
+                  {"id": "antigravity", "title": "Antigravity (agy)", "status": "available", …}]}],
+  "ides": [{"id": "vscode", "title": "VS Code"}, {"id": "cursor", "title": "Cursor"}],
   "sessions": [
     {"sessionId": "sess_3f…", "agent": "claude", "cwd": "C:\\projeler\\app", "state": "idle",
      "createdAt": "2026-11-29T15:17:53.112Z", "closedAt": null, "closeReason": null,
-     "agentSessionId": "64836f99-…"}
+     "agentSessionId": "64836f99-…", "backend": "claude-code", "model": "sonnet", "effort": "high"}
   ],
   "latestSeq": 57,
   "replay": {"count": 16, "truncated": false},
@@ -84,10 +94,27 @@ Cevap:
 | `not_logged_in` | CLI var ama giriş/anahtar yok. |
 
 `message` kullanıcıya gösterilecek kısa açıklamadır (Türkçe): ne eksik, nasıl
-düzeltilir. Durum dosya ve ortam değişkenlerine bakılarak bulunur, 30 sn önbellekte
-tutulur. Bu yüzden `available` görünen bir agent yine de başlayamazsa `session/new`
-nedenini `-32004` ile söyler. Agent'lar ve nasıl çalıştırıldıkları için bölüm 10'a
-bakın.
+düzeltilir. Durum dosya, ortam değişkenleri ve (agy için) Windows Kimlik Bilgisi
+Yöneticisi'ne bakılarak bulunur, 30 sn önbellekte tutulur. Bu yüzden `available`
+görünen bir agent yine de başlayamazsa `session/new` nedenini `-32004` ile söyler.
+Agent'lar ve nasıl çalıştırıldıkları için bölüm 10'a bakın.
+
+**Backend'ler (uzantı).** Bir agent bir model ailesidir; `backends` onu çalıştırabilen
+programlardır (Gemini: `gemini-cli` ve `antigravity`). Her backend'in kendi `status` /
+`message` değeri vardır. Agent'ın `status`, `message` ve `defaultBackend` değerleri
+varsayılan backend'inkidir: çalışabilen ilk backend, yoksa çalışmaya en yakın olan.
+
+**Modeller (uzantı).** Her backend `models` listesi taşır: `id` (`session/new`'e
+verilecek değer), `name`, `description`, `efforts` (desteklenen reasoning seviyeleri,
+boş olabilir) ve `defaultEffort` (bilinmiyorsa `null`). `defaultModel` backend'in
+varsayılanıdır (bilinmiyorsa `null`; istemci "varsayılan" seçeneğini kendisi sunar).
+`modelsSource`: `cli` (CLI'dan alındı) ya da `known` (köprünün bilinen listesi; CLI
+henüz sorulmadı ya da cevap vermedi). Listeler köprü açılınca arka planda alınır, 10 dk
+saklanır. Kaynaklar: Claude CLI'ın initialize cevabı, `codex app-server` →
+`model/list`, `agy models`; Gemini CLI'ın listesi bilinen listedir.
+
+**IDE'ler (uzantı).** `ides`, köprünün sabit kurulum yollarında bulduğu IDE'lerdir
+(`vscode`, `antigravity`, `cursor`). `ide/open` yalnızca bunlarla çalışır.
 
 Cevaptan hemen sonra sırasıyla şunlar gelir: kaçırılan olaylar (replay), bekleyen
 onay istekleri, ardından canlı akış.
@@ -99,13 +126,18 @@ onay istekleri, ardından canlı akış.
 | Yöntem | Parametreler | Sonuç | Hatalar | |
 |---|---|---|---|---|
 | `initialize` | bölüm 2 | bölüm 2 | `-32000` | ACP (+token) |
-| `session/new` | `cwd`: mutlak klasör yolu, `agent?` | `{sessionId, cwd}` (`cwd` gerçek yol) | `-32001`, `-32004`, `-32602` | ACP (+`agent`) |
+| `session/new` | `cwd`: mutlak klasör yolu, `agent?`, `backend?`, `model?`, `effort?` | `{sessionId, cwd, backend, model, effort}` (`cwd` gerçek yol) | `-32001`, `-32004`, `-32602` | ACP (+seçenekler) |
 | `session/prompt` | `sessionId`, `prompt`: ContentBlock[] | **Turn bitince**: `{stopReason, status}` | `-32002`, `-32003`, `-32602` | ACP |
 | `session/cancel` | `sessionId` | `{cancelled: bool}` | `-32002` | ACP |
 | `session/close` | `sessionId` | `{}` | `-32002` | uzantı |
 | `session/list` | — | `{sessions: [...]}` (en yeni 50) | — | uzantı |
 | `session/history` | `sessionId`, `beforeSeq?`, `limit?` (1–1000, varsayılan 200) | `{events: [...], hasMore}` | `-32002`, `-32602` | uzantı |
 | `folders/list` | `path?`: mutlak klasör yolu | `{path, parent, folders: [{name, path}], truncated}` | `-32001` | uzantı |
+| `agents/list` | `refresh?`: bool | `{agents, ides}` (bölüm 2'deki biçim) | — | uzantı |
+| `ide/open` | `path`: klasör, `ide`: IDE kimliği | `{ide, path}` | `-32001`, `-32005` | uzantı |
+| `git/status` | `path`: repo ya da içindeki klasör | bölüm 3.1 | `-32001`, `-32006`, `-32007` | uzantı |
+| `git/log` | `path`, `limit?` (1–200, varsayılan 50), `skip?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
+| `git/diff` | `path`, `commit?`, `file?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 
 Ayrıntılar:
 
@@ -114,7 +146,15 @@ Ayrıntılar:
   gösteren junction/symlink, liste boşken herhangi bir yol: hepsi `-32001` ile
   reddedilir. `agent` (**uzantı**, isteğe bağlı): `claude`, `codex` ya da `gemini`;
   verilmezse `claude`. Bilinmeyen bir ad `-32602`, `available` olmayan bir agent ise
-  durum mesajıyla birlikte `-32004` alır. Aynı klasörde, aynı ya da farklı agent'larla
+  durum mesajıyla birlikte `-32004` alır. Seçenekler (**uzantı**, hepsi isteğe bağlı):
+  `backend` (verilmezse agent'ın `defaultBackend`'i; bilinmeyen backend `-32602`,
+  çalışamayan backend `-32004`), `model` (`models[].id`; verilmezse backend'in kendi
+  varsayılanı) ve `effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`,
+  `ultra`'dan biri; verilmezse varsayılan). `model` bir komut satırına gidebildiği için
+  harf/rakamla başlamalı ve yalnızca `A-Z a-z 0-9 . _ : / @ [ ] -` içermelidir; aksi
+  `-32602`. Gemini CLI'ın effort ayarı yoktur, `effort` verilirse `-32602`. Seçimler
+  oturum kaydına yazılır ve `session/list`, `session_state` (`idle`) ile döner; model
+  seçilmemişse agent'ın bildirdiği model (Claude, Codex) kaydedilir. Aynı klasörde, aynı ya da farklı agent'larla
   birden fazla oturum aynı anda açık olabilir; köprü bunu engellemez, istemci
   kullanıcıyı uyarmalıdır (agent'lar aynı dosyaları değiştirebilir).
 - **`session/prompt`**: `prompt` şimdilik yalnızca `{"type": "text", "text": "..."}`
@@ -142,6 +182,51 @@ Ayrıntılar:
   olanlar) ve izinli köklerin dışına çıkan junction/symlink'ler listelenmez. `parent` bir
   üst klasördür, kökteyken `null`. En fazla 500 klasör döner, fazlası varsa `truncated`
   `true` olur. `path` için `session/new`'deki kontrollerin aynısı geçerlidir.
+- **`agents/list`**: agent durumlarını yeniden kontrol eder (önbelleksiz) ve `agents` ile
+  `ides`'i döner. `refresh: true` ile model listelerini CLI'lardan yeniden alıp
+  (birkaç saniye sürebilir) ondan sonra cevap verir. Yeni oturum ekranı açılırken
+  çağrılabilir.
+- **`ide/open`**: `path` (`session/new`'deki kontrollerle, `allowed_roots` içinde olmalı)
+  klasörünü `ide` ile açar. `ide`, `initialize.ides`'teki kimliklerden biri olmalıdır;
+  değilse `-32005`. Köprü IDE'nin kendi exe'sini klasör tek argüman olacak şekilde,
+  shell ve `.cmd` sarmalayıcısı olmadan, ayrık süreç olarak başlatır (köprü kapansa da
+  IDE açık kalır). IDE başlatılamazsa da `-32005`.
+
+### 3.1 Git (salt okunur, uzantı)
+
+Uygulamanın "Değişiklikler" sekmesi içindir. Üç yöntemde de `path` bir repo ya da
+repo içindeki bir klasördür; `allowed_roots` içinde olmalı, **reponun kökü de**
+`allowed_roots` içinde olmalıdır (kökü izinli kökün üstünde olan repo `-32001` alır).
+Repo değilse `-32006`, git başarısız olursa ya da yoksa `-32007`. Köprü git'i shell
+olmadan argüman listesiyle çalıştırır; harici diff, textconv, fsmonitor ve pager
+kapalıdır, isteğe bağlı kilitler alınmaz. Hiçbir yöntem repoyu değiştirmez.
+
+**`git/status`** → `{root, branch, detached, head, upstream, ahead, behind, files, truncated, clean}`.
+`files[]`: `{path, oldPath, index, worktree, kind, additions, deletions, binary}`.
+`index`/`worktree` porcelain v2 kodlarıdır (`M`, `A`, `D`, `R`, `.`, `?`); `kind`:
+`modified`, `added`, `deleted`, `renamed`, `copied`, `typechange`, `conflicted`,
+`untracked`. Sayılar `HEAD`'e göre (staged + unstaged); takip edilmeyen küçük metin
+dosyalarında satır sayısı. En fazla 1000 dosya (`truncated`).
+
+**`git/log`** → `{root, commits, hasMore}`. `commits[]` (en yeniden eskiye):
+`{hash, shortHash, author, authoredAt, committedAt, parents, subject, files, additions,
+deletions, sessions}`. Merge commit'lerin sayıları ilk ebeveyne göredir. `sessions`:
+commit'in atıldığı anda bu repoda (repo kökünde ya da içindeki bir klasörde) açık olan
+oturumlar, `[{sessionId, agent}]`; eşleşme commit zamanı ile oturumun açılış–kapanış
+aralığına bakılarak yapılır. Sonraki sayfa için `skip` = şimdiye kadar alınan sayı.
+
+**`git/diff`** → `{root, commit, files, truncated}`.
+- `commit` verilirse (4–64 hex karakter; `HEAD`, dal adı ya da `-` ile başlayan değer
+  `-32602`) o commit'in ilk ebeveynine göre değişiklikleri, ve `commit` alanında
+  `git/log`'daki biçimde bilgisi. Verilmezse çalışma ağacının `HEAD`'e göre
+  değişiklikleri (staged + unstaged) ve takip edilmeyen dosyalar (`status: "untracked"`).
+- `file` (isteğe bağlı): repo köküne göre göreli yol; yalnızca o dosya. Mutlak yol ya da
+  repodan çıkan yol `-32602`. Git'e `:(literal)` pathspec olarak verilir.
+- `files[]`: `{path, oldPath, status, additions, deletions, binary, patch, truncated}`.
+  `status`: `modified`, `added`, `deleted`, `renamed`, `untracked`. `patch` ilk `@@`
+  satırından başlayan hunk metnidir. Dosya başına 2000 satır / 64.000 karakter, toplam
+  600.000 karakter; aşan dosyanın `patch`'i kısaltılır (toplam aşılırsa `null`) ve
+  `truncated: true` olur. Sayılar her zaman tamdır.
 
   ```json
   → {"jsonrpc": "2.0", "id": 5, "method": "folders/list", "params": {"path": "C:\\projeler"}}
@@ -319,6 +404,9 @@ session/new ──► idle ──session/prompt──► running ──turn_end�
 | `-32002` | session not found | Böyle açık bir oturum yok |
 | `-32003` | session busy | Oturumda zaten bir prompt çalışıyor |
 | `-32004` | agent start failed | Agent süreci başlatılamadı (ör. CLI bulunamadı) |
+| `-32005` | IDE not available | `ide/open`: IDE bulunamadı ya da başlatılamadı |
+| `-32006` | not a repository | `git/*`: klasör bir git reposu değil |
+| `-32007` | git failed | `git/*`: git yok ya da hata verdi (mesajda ilk satırı) |
 
 WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşımı,
 `1013` istemci mesajları yeterince hızlı okumuyor (kuyruk doldu).
@@ -369,11 +457,13 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 **kumanda'nın farkları:**
 
 - Token `initialize` içinde gelir.
-- Yöntemler: `session/close`, `session/list`, `session/history`, `folders/list`.
+- Yöntemler: `session/close`, `session/list`, `session/history`, `folders/list`, `agents/list`,
+  `ide/open`, `git/status`, `git/log`, `git/diff`.
 - `params.seq`, `params.ts`.
 - Olay türleri: `session_state`, `turn_end`, `permission_requested`,
   `permission_resolved`, `agent_error`.
-- Alanlar: `toolName`, `parentToolCallId`, `session/new`'deki `agent`, `initialize`'daki `agents` durum listesi.
+- Alanlar: `toolName`, `parentToolCallId`, `session/new`'deki `agent`, `backend`, `model`, `effort`,
+  `initialize`'daki `agents` (backend'ler ve modellerle) ve `ides` listeleri.
 - Onay cevabındaki `message`.
 - `deny_and_stop` seçeneği.
 - Prompt cevabındaki `status`.
@@ -383,11 +473,12 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 
 ## 10. Agent'lar
 
-| Agent | Nasıl çalışır | Onaylar |
+| Agent / backend | Nasıl çalışır | Onaylar |
 |---|---|---|
 | `claude` | `claude-agent-sdk` (Python), CLI: `claude.cli_path` ya da npm'in `claude.exe`'si | SDK'nın `can_use_tool` geri çağrısı |
 | `codex` | `codex app-server` (stdio JSON-RPC, v2 API) | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval` (ve v1 `execCommandApproval` / `applyPatchApproval`) |
-| `gemini` | `node gemini.js --acp` (ACP, stdio) | ACP `session/request_permission` |
+| `gemini` / `gemini-cli` | `node gemini.js --acp` (ACP, stdio); model `-m` ile | ACP `session/request_permission` |
+| `gemini` / `antigravity` | `agy acp` (ACP, stdio); model ve effort `session/set_model` ile | ACP `session/request_permission` |
 
 Her agent süreci bir Windows Job Object'e bağlanır; oturum kapanınca alt süreçleriyle
 birlikte sonlanır (Gemini tek başına ~18 süreçlik bir ağaç açar, cmd.exe sarmalayıcısı
@@ -418,3 +509,24 @@ gösteriyor; bkz. FINDINGS.md). Eşleme:
 Vertex AI) gerekir: Google hesabıyla giriş bu istemci için artık reddediliyor. ACP
 güncellemeleri olduğu gibi geçer; agent'ın prompt yankısı, plan ve komut listesi
 gösterilmez. `deny_and_stop` → `cancelled` cevabı ve `session/cancel`.
+
+**Antigravity (`agy`).** `antigravity.cli_path`, yoksa `~/.gemini/bin/agy.exe`, sonra
+PATH'teki `agy.exe`. Google hesabıyla giriş çalışır: belirteç Windows Kimlik Bilgisi
+Yöneticisi'nde `gemini:antigravity` adıyla durur (köprü yalnızca varlığına bakar);
+`GEMINI_API_KEY` de olur. Oturum `default` modunda açılır: dosya yazma/düzenleme,
+çalışma alanı dışı okuma ve komutlar onaya gelir. **Dikkat:** agy `%TEMP%` altındaki
+klasörlerde dosya yazmalarını sormuyor (FINDINGS.md §5); bu yüzden Temp klasörleri
+`allowed_roots`'a eklenmemeli. agy'nin model kimlikleri effort'u içerir
+(`gemini-4-neon-high`); köprü listede bunları model + `efforts` olarak gruplar,
+oturum açarken `model-effort` olarak birleştirip `session/set_model` ile seçer. Model
+seçilemezse oturum `-32004` ile açılmaz. Araç güncellemelerindeki `name` alanı
+(`write_file`, `run_command`, …) `toolName` olur.
+
+**Model ve effort, backend'e göre:**
+
+| Backend | Model | Effort |
+|---|---|---|
+| `claude-code` | SDK `model` (CLI `--model`) | SDK `effort` |
+| `codex-cli` | `thread/start.model` | her `turn/start.effort` |
+| `gemini-cli` | `--acp -m <model>` | yok |
+| `antigravity` | `session/set_model` (`<model>-<effort>`) | model kimliğinde |

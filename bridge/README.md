@@ -1,9 +1,10 @@
 # kumanda köprüsü (bridge)
 
 Windows'ta çalışan küçük bir servis. Bu bilgisayardaki AI kodlama agent'larını
-(**Claude Code**, **Codex**, **Gemini CLI**) bir WebSocket üzerinden telefondan yönetmeyi sağlar:
-oturum açma, prompt gönderme, araç onaylarını (dosya yazma, komut çalıştırma…)
-telefondan verme ya da reddetme.
+(**Claude Code**, **Codex**, **Gemini CLI**, **Antigravity CLI `agy`**) bir WebSocket üzerinden
+telefondan yönetmeyi sağlar: oturum açma (agent, CLI, model ve effort seçerek), prompt
+gönderme, araç onaylarını (dosya yazma, komut çalıştırma…) telefondan verme ya da
+reddetme, projeyi PC'deki bir IDE'de açma ve repodaki değişikliklere salt okunur bakma.
 
 - Protokol: [SCHEMA.md](SCHEMA.md) (JSON-RPC 2.0, ACP adlarıyla)
 - Agent'larla ilgili keşif bulguları: [../FINDINGS.md](../FINDINGS.md)
@@ -20,6 +21,12 @@ telefondan verme ya da reddetme.
     masaüstü uygulamasının gömülü `codex.exe`'si de bulunur.
   - **Gemini CLI:** `npm i -g @google/gemini-cli` ve köprüyü `GEMINI_API_KEY` ortam
     değişkeniyle başlatın. Google hesabıyla giriş bu kullanımda artık reddediliyor.
+  - **Antigravity CLI (`agy`):** kurulumu `~/.gemini/bin/agy.exe`'ye koyar; bir kez `agy`
+    çalıştırıp Google hesabıyla giriş yapın. Uygulamada "Gemini" agent'ının ikinci CLI'ı
+    olarak görünür. agy `%TEMP%` altındaki klasörlerde dosya yazmalarını sormaz; Temp
+    klasörlerini `allowed_roots`'a eklemeyin.
+- Git ekranı için PATH'te `git`. IDE'de açma için VS Code, Antigravity IDE ya da Cursor
+  (varsayılan kurulum yerlerinde aranır).
 
 ## Kurulum
 
@@ -54,6 +61,7 @@ allowed_roots = ["C:/Users/ben/projeler"]
 | `claude.permission_mode` | `default` | `default`, `acceptEdits` veya `plan`. `bypassPermissions` bilerek yasak. |
 | `codex.cli_path` | boş (otomatik) | `codex.exe` yolu. Boşsa PATH, npm paketi, masaüstü uygulaması sırasıyla aranır. |
 | `gemini.cli_path` / `gemini.node_path` | boş (otomatik) | `gemini.js` (ya da exe) ve onu çalıştıracak `node.exe` |
+| `antigravity.cli_path` | boş (otomatik) | `agy.exe` yolu. Boşsa `~/.gemini/bin/agy.exe`, sonra PATH. |
 | `permissions.timeout_seconds` | `600` | Cevapsız onay bu sürenin sonunda otomatik reddedilir |
 | `storage.data_dir` | `.data` | Token ve veritabanı klasörü |
 | `storage.replay_limit` | `200` | Yeniden bağlanan istemciye tekrar gönderilecek en fazla olay |
@@ -125,6 +133,14 @@ Telefona açmanın yolları, güvenliden riskliye:
   gerektirenler (yazma, komut çalıştırma, izinli dizin dışı erişim) telefona gelir.
 - **Onaylar:** `permission_mode = "default"` ile CLI'ın soracağı her araç izni
   telefona gelir. Cevapsız onay süre dolunca reddedilir.
+- **IDE'de açma (`ide/open`):** yalnızca `allowed_roots` içindeki klasörler, yalnızca
+  köprünün sabit kurulum yollarında bulduğu IDE exe'leri; shell yok, klasör tek argüman.
+- **Git ekranı:** salt okunur; repo ve kökü `allowed_roots` içinde olmalı. Git argüman
+  listesiyle çalışır, kullanıcı girdisi yalnızca doğrulanmış commit hash'i ve
+  `:(literal)` yol olarak gider; repo ayarındaki harici diff, textconv, fsmonitor ve
+  pager devre dışıdır. Büyük diff'ler kırpılır.
+- **Model seçimi:** model kimliği komut satırına gidebildiği için biçimi doğrulanır
+  (`-` ile başlayamaz, boşluk ve shell karakteri içeremez).
 - **Süreç ağacı:** Her agent süreci bir Windows Job Object'e bağlanır. Oturum
   kapanınca, agent çıkınca ya da köprü çökünce agent'ın başlattığı tüm alt süreçler
   sonlandırılır.
@@ -147,9 +163,13 @@ Telefona açmanın yolları, güvenliden riskliye:
 | `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar. Sahte agent kullanır. |
 | `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
 | `test_proctree.py` | Job Object ile alt süreç ağacının (öksüz kalanlar dahil) sonlandırılması |
-| `test_agents.py` | Agent CLI'larının bulunması (Codex arama sırası, Gemini'nin node ile başlatılması) ve durumları |
+| `test_agents.py` | Agent CLI'larının bulunması (Codex arama sırası, Gemini'nin node ile başlatılması, agy ve giriş kontrolü), backend'ler ve durumları |
+| `test_catalog.py` | Model listeleri: `agy models`, Claude initialize, Codex `model/list` ayrıştırma; önbellek ve bilinen listeye dönüş |
+| `test_ides.py` | IDE'lerin bulunması, `ide/open`'ın yalnızca izinli klasörleri ve bulunan IDE'leri ayrık süreçle açması |
+| `test_gitview.py` | Gerçek geçici repolarla `git/status`, `git/log`, `git/diff`: yeniden adlandırma, ikili dosya, takip edilmeyenler, kırpma, commit/yol doğrulama, repo ayarının program çalıştıramaması, commit'lerin oturumlarla eşleşmesi |
+| `test_store.py` | Eski veritabanının yeni oturum sütunlarıyla açılması |
 | `test_stdio_rpc.py` | Alt süreç JSON-RPC katmanı: istek/cevap, agent'ın istekleri, süreç ağacının kapanması |
-| `test_acp_adapter.py` | Gemini/ACP adapter'ı, Gemini biçiminde sahte bir ACP agent'ıyla: akış, onaylar, iptal, API anahtarı |
+| `test_acp_adapter.py` | Gemini ve Antigravity ACP adapter'ları, sahte bir ACP agent'ıyla: akış, onaylar, iptal, API anahtarı, model/effort seçimi |
 | `test_codex_adapter.py` | Codex adapter'ı, kaydedilmiş bir oturumdan biçimlenmiş sahte `app-server` ile: komut ve dosya onayları, notun `turn/steer` ile iletilmesi, iptal, hata |
 
 ### Gerçek agent'larla duman testi
@@ -160,6 +180,9 @@ kullanılabilir her agent için bir selamlaşma ve onaylanan bir dosya yazma den
 ```powershell
 .venv\Scripts\python scripts\smoke_agents.py          # hazır olan her agent
 .venv\Scripts\python scripts\smoke_agents.py codex    # yalnızca Codex
+.venv\Scripts\python scripts\smoke_agents.py claude --model haiku --effort low
+.venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low `
+    --workspace-dir $env:USERPROFILE\kumanda-smoke   # agy: Temp dışında
 ```
 
 ### Uçtan uca test (gerçek Claude ile)
@@ -206,7 +229,10 @@ kumanda_bridge/
   __main__.py        komut satırı, başlangıç
   config.py          config.toml, allowed_roots, cli_path bulma
   security.py        token, QR eşleştirme
-  agents.py          agent CLI'larını bulma, durumları (available / not_installed / not_logged_in)
+  agents.py          agent'lar ve backend'leri: CLI'ları bulma, durumları (available / not_installed / not_logged_in)
+  catalog.py         backend başına model ve effort listeleri (CLI'dan, yoksa bilinen liste)
+  ides.py            kurulu IDE'leri bulma, ide/open
+  gitview.py         salt okunur git/status, git/log, git/diff
   schema.py          ortak olay şeması (ACP adları), JSON-RPC yardımcıları
   server.py          FastAPI uygulaması, WebSocket protokolü
   hub.py             bağlı istemciler, yayın
@@ -219,7 +245,7 @@ kumanda_bridge/
     claude_convert.py  SDK mesajı → ortak şema dönüşümü
     stdio_rpc.py       alt süreçte çalışan JSON-RPC agent'ı (Job Object ile)
     rpc_session.py     alt süreç agent'larının ortak oturum yaşam döngüsü
-    acp.py, acp_convert.py      Gemini (ACP)
+    acp.py, acp_convert.py      Gemini CLI ve Antigravity (ACP)
     codex.py, codex_convert.py  Codex (app-server)
   static/test.html   test sayfası
 scripts/
@@ -227,7 +253,9 @@ scripts/
   smoke_agents.py    gerçek agent'larla duman testi (WebSocket)
 ```
 
-Yeni bir agent eklemek için: `agents.py`'de CLI'ını bulma ve durum kontrolünü ekleyin,
+Yeni bir agent ya da backend eklemek için: `agents.py`'de CLI'ını bulma ve durum kontrolünü ekleyin
+(aynı ailedense o agent'ın `backends` listesine), modelleri için `catalog.py`'ye bir
+yükleyici ya da bilinen liste ekleyin,
 `adapters/` altına bir oturum sınıfı yazın (stdio JSON-RPC konuşuyorsa
 `rpc_session.RpcAgentSession`'dan türetin), olaylarını `schema.py`'deki türlere çevirin
 ve `sessions.agent_session_factory`'ye bağlayın.
