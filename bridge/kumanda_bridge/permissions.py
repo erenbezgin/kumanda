@@ -1,4 +1,11 @@
-"""Approval requests: persisted, broadcast, answered by any client or by timeout."""
+"""Approval requests: persisted, broadcast, answered by any client, by timeout, or by the rules.
+
+Before a request reaches the phone the broker asks its ``auto`` hook (the
+session's approval mode and the rule engine, see rules.py). An approved
+request is recorded and resolved at once with ``decidedBy: "auto:<rule>"``
+and never sent to clients; an asked one carries ``autoApproval`` with the
+rule that kept it from being automatic, when a mode was on.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import schema as s
+from .rules import ASK_MODE, Verdict
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -29,6 +37,10 @@ class Decision:
     option_id: str
     decided_by: str
     note: str | None = None
+    reason: str | None = None  # why an automatic decision was made
+
+
+AutoDecider = Callable[[str, Mapping[str, Any], "Mapping[str, Any] | None"], "Verdict | None"]
 
 
 def _iso(dt: datetime) -> str:
@@ -55,6 +67,16 @@ class PermissionBroker:
         self._broadcast = broadcast
         self.timeout_seconds = timeout_seconds
         self._waiters: dict[str, asyncio.Future[Decision]] = {}
+        self.auto: AutoDecider | None = None
+
+    def _verdict(self, session_id: str, tool_call: Mapping[str, Any], extra: Mapping[str, Any] | None) -> Verdict | None:
+        if self.auto is None:
+            return None
+        try:
+            return self.auto(session_id, tool_call, extra)
+        except Exception:  # a broken rule must fail towards asking
+            log.exception("auto approval check failed; asking instead")
+            return None
 
     async def request(
         self, session_id: str, tool_call: Mapping[str, Any], extra: Mapping[str, Any] | None = None
@@ -63,6 +85,7 @@ class PermissionBroker:
         permission_id = f"perm_{uuid.uuid4().hex}"
         now = datetime.now(timezone.utc)
         expires_at = _iso(now + timedelta(seconds=self.timeout_seconds))
+        verdict = self._verdict(session_id, tool_call, extra)
         params: dict[str, Any] = {
             "sessionId": session_id,
             "permissionId": permission_id,
@@ -71,6 +94,8 @@ class PermissionBroker:
             "expiresAt": expires_at,
             **(extra or {}),
         }
+        if verdict is not None and not verdict.auto and verdict.rule != ASK_MODE:
+            params["autoApproval"] = {"rule": verdict.rule, "reason": verdict.reason}
         self.store.create_permission(
             permission_id, session_id, tool_call.get("toolCallId"), params, _iso(now), expires_at
         )
@@ -85,6 +110,11 @@ class PermissionBroker:
                 "expiresAt": expires_at,
             },
         )
+        if verdict is not None and verdict.auto:
+            decision = Decision(s.OPTION_ALLOW, verdict.decided_by, reason=verdict.reason)
+            self.resolve(permission_id, decision)
+            self._waiters.pop(permission_id, None)
+            return decision
         self._broadcast(s.request(permission_id, s.M_REQUEST_PERMISSION, params))
         try:
             done, _ = await asyncio.wait({future}, timeout=self.timeout_seconds)
@@ -117,6 +147,8 @@ class PermissionBroker:
         }
         if decision.note:
             update["note"] = decision.note
+        if decision.reason:
+            update["reason"] = decision.reason
         self._emit(record["session_id"], update)
         log.info("permission %s -> %s (%s)", permission_id, decision.option_id, decision.decided_by)
         return True
@@ -131,6 +163,18 @@ class PermissionBroker:
         for record in self.store.pending_permissions(session_id):
             if self.resolve(record["id"], Decision(option_id, decided_by)):
                 count += 1
+        return count
+
+    def reevaluate(self, session_id: str) -> int:
+        """After a mode change: approve the session's pending requests the rules now allow."""
+        count = 0
+        for record in self.store.pending_permissions(session_id):
+            request = record["request"]
+            verdict = self._verdict(session_id, request.get("toolCall") or {}, request)
+            if verdict is not None and verdict.auto:
+                decision = Decision(s.OPTION_ALLOW, verdict.decided_by, reason=verdict.reason)
+                if self.resolve(record["id"], decision):
+                    count += 1
         return count
 
     def resolve_all_stale(self) -> int:

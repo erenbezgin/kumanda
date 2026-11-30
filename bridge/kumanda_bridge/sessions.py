@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from . import schema as s
@@ -15,6 +16,7 @@ from .agents import ANTIGRAVITY, CLAUDE, CODEX_CLI, DEFAULT_BACKEND, GEMINI_CLI,
 from .config import Config, resolve_session_cwd
 from .errors import AgentStartError, InvalidSessionOption, SessionNotFound
 from .hub import Hub
+from . import rules
 from .permissions import BY_BRIDGE_RESTART, BY_SESSION_CLOSED, PermissionBroker
 from .store import Store
 
@@ -24,6 +26,24 @@ CLOSED_BY_CLIENT = "client"
 CLOSED_AGENT_EXITED = "agent_exited"
 CLOSED_BRIDGE_SHUTDOWN = "bridge_shutdown"
 CLOSED_START_FAILED = "start_failed"
+
+# How long an automatic approval mode lasts.
+DURATION_TURN = "turn"        # until the current (or next) turn ends
+DURATION_30M = "30m"
+DURATION_SESSION = "session"  # until the session closes
+DURATIONS = (DURATION_TURN, DURATION_30M, DURATION_SESSION)
+TIMED_SECONDS = 30 * 60
+
+
+@dataclass(frozen=True)
+class ApprovalMode:
+    mode: str = rules.MODE_ASK
+    duration: str | None = None
+    expires_at: datetime | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        expires = self.expires_at.isoformat(timespec="milliseconds").replace("+00:00", "Z") if self.expires_at else None
+        return {"mode": self.mode, "duration": self.duration, "expiresAt": expires}
 
 
 class AgentSession(Protocol):
@@ -104,8 +124,12 @@ class SessionManager:
         self.cli_path = cli_path
         self.registry = registry or AgentRegistry(config)
         self.broker = PermissionBroker(store, self.emit, hub.broadcast, config.permission_timeout_seconds)
+        self.broker.auto = self._auto_decide
+        self.rules = rules.RuleSet.from_config(config.never_auto_commands, config.never_auto_paths)
         self._factory = session_factory
         self._sessions: dict[str, AgentSession] = {}
+        self._modes: dict[str, ApprovalMode] = {}
+        self._mode_timers: dict[str, asyncio.TimerHandle] = {}
 
     # --------------------------------------------------------------- events
 
@@ -151,6 +175,11 @@ class SessionManager:
             "backend": row.get("backend") or DEFAULT_BACKEND.get(row["agent"], row["agent"]),
             "model": row.get("model"),
             "effort": row.get("effort"),
+            "approvalMode": {
+                "mode": row.get("approval_mode") or rules.MODE_ASK,
+                "duration": row.get("approval_duration"),
+                "expiresAt": row.get("approval_expires_at"),
+            },
         }
 
     def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -176,6 +205,7 @@ class SessionManager:
         self.emit(session_id, {"sessionUpdate": s.SESSION_STATE, "state": state, **extra})
 
     def _mark_closed(self, session_id: str, reason: str, message: str | None = None) -> None:
+        self._drop_mode(session_id)
         self.broker.resolve_session(session_id, BY_SESSION_CLOSED)
         self.store.update_session(session_id, closed_at=s.utc_now(), close_reason=reason)
         extra: dict[str, Any] = {"reason": reason}
@@ -241,7 +271,80 @@ class SessionManager:
     def _after_turn(self, session_id: str) -> None:
         session = self._sessions.get(session_id)
         if session is not None and not (session.closing or session.closed):
+            if self._modes.get(session_id, ApprovalMode()).duration == DURATION_TURN:
+                self._apply_mode(session_id, ApprovalMode(), reason="turn_end")
             self._set_state(session_id, s.STATE_IDLE)
+
+    # ------------------------------------------------------ approval modes
+
+    def approval_mode(self, session_id: str) -> ApprovalMode:
+        mode = self._modes.get(session_id, ApprovalMode())
+        if mode.expires_at is not None and datetime.now(timezone.utc) >= mode.expires_at:
+            self._apply_mode(session_id, ApprovalMode(), reason="expired")
+            return ApprovalMode()
+        return mode
+
+    def _auto_decide(self, session_id: str, tool_call: Mapping[str, Any],
+                     extra: Mapping[str, Any] | None) -> rules.Verdict | None:
+        mode = self.approval_mode(session_id)
+        record = self.store.get_session(session_id)
+        if record is None:
+            return None
+        return rules.evaluate(tool_call, extra, agent=record["agent"], mode=mode.mode, cwd=record["cwd"],
+                              rules=self.rules)
+
+    def allowed_modes(self, agent: str) -> list[str]:
+        return rules.modes_for(agent, self.config.max_approval_mode)
+
+    def set_approval_mode(self, session_id: str, mode: str, duration: str | None = None) -> dict[str, Any]:
+        """Change a session's approval mode; pending requests the new mode allows are approved."""
+        if session_id not in self._sessions:
+            raise SessionNotFound(session_id)
+        record = self.store.get_session(session_id)
+        assert record is not None
+        if mode not in rules.MODE_RANK:
+            raise InvalidSessionOption(f"unknown approval mode {mode!r}; one of: {', '.join(rules.MODE_RANK)}")
+        if mode not in self.allowed_modes(record["agent"]):
+            raise InvalidSessionOption(f"approval mode {mode!r} is not allowed for {record['agent']} "
+                                       f"(config approvals.max_mode = {self.config.max_approval_mode!r})")
+        if mode == rules.MODE_ASK:
+            chosen = ApprovalMode()
+        else:
+            duration = duration or DURATION_SESSION
+            if duration not in DURATIONS:
+                raise InvalidSessionOption(f"unknown duration {duration!r}; one of: {', '.join(DURATIONS)}")
+            expires = datetime.now(timezone.utc) + timedelta(seconds=TIMED_SECONDS) if duration == DURATION_30M else None
+            chosen = ApprovalMode(mode, duration, expires)
+        self._apply_mode(session_id, chosen, reason="client")
+        approved = self.broker.reevaluate(session_id) if chosen.mode != rules.MODE_ASK else 0
+        log.info("session %s: approval mode %s (%s), %d pending approved", session_id, chosen.mode,
+                 chosen.duration, approved)
+        return chosen.to_json()
+
+    def _apply_mode(self, session_id: str, mode: ApprovalMode, *, reason: str) -> None:
+        timer = self._mode_timers.pop(session_id, None)
+        if timer is not None:
+            timer.cancel()
+        previous = self._modes.get(session_id, ApprovalMode())
+        if mode == ApprovalMode():
+            self._modes.pop(session_id, None)
+        else:
+            self._modes[session_id] = mode
+        if mode.expires_at is not None:
+            delay = max(0.0, (mode.expires_at - datetime.now(timezone.utc)).total_seconds())
+            self._mode_timers[session_id] = asyncio.get_running_loop().call_later(
+                delay, lambda: self.approval_mode(session_id))
+        info = mode.to_json()
+        self.store.update_session(session_id, approval_mode=mode.mode, approval_duration=info["duration"],
+                                  approval_expires_at=info["expiresAt"])
+        if mode != previous or reason == "client":
+            self.emit(session_id, {"sessionUpdate": s.APPROVAL_MODE, **info, "reason": reason})
+
+    def _drop_mode(self, session_id: str) -> None:
+        timer = self._mode_timers.pop(session_id, None)
+        if timer is not None:
+            timer.cancel()
+        self._modes.pop(session_id, None)
 
     async def cancel(self, session_id: str) -> bool:
         return await self._get(session_id).cancel()

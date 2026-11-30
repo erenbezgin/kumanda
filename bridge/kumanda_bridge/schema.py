@@ -31,6 +31,7 @@ M_IDE_OPEN = "ide/open"
 M_GIT_STATUS = "git/status"
 M_GIT_LOG = "git/log"
 M_GIT_DIFF = "git/diff"
+M_SET_APPROVAL_MODE = "session/set_approval_mode"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"
@@ -45,6 +46,7 @@ TURN_END = "turn_end"
 PERMISSION_REQUESTED = "permission_requested"
 PERMISSION_RESOLVED = "permission_resolved"
 AGENT_ERROR = "agent_error"
+APPROVAL_MODE = "approval_mode"
 
 # ------------------------------------------------------------- session states
 STATE_IDLE = "idle"

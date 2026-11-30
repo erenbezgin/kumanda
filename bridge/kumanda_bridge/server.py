@@ -63,7 +63,10 @@ class Bridge:
         """Agent statuses with each backend's models; starts fetching stale model lists."""
         statuses = self.manager.registry.statuses(fresh=fresh)
         self.catalog.refresh([b for status in statuses for b in status.all_backends()])
-        return agents_json(statuses, self.catalog)
+        agents = agents_json(statuses, self.catalog)
+        for agent in agents:
+            agent["approvalModes"] = self.manager.allowed_modes(agent["id"])
+        return agents
 
 
 _INVALID_JSON = object()
@@ -139,6 +142,7 @@ class ClientConnection:
             s.M_GIT_STATUS: self._git_status,
             s.M_GIT_LOG: self._git_log,
             s.M_GIT_DIFF: self._git_diff,
+            s.M_SET_APPROVAL_MODE: self._set_approval_mode,
         }
 
     # ----------------------------------------------------------- transport
@@ -226,6 +230,7 @@ class ClientConnection:
                     "replay": {"count": len(replay), "truncated": missed > len(replay)},
                     "pendingPermissions": len(pending),
                     "permissionTimeoutSeconds": self.bridge.config.permission_timeout_seconds,
+                    "maxApprovalMode": self.bridge.config.max_approval_mode,
                 },
             )
         )
@@ -334,6 +339,18 @@ class ClientConnection:
             raise s.RpcError(s.SESSION_BUSY, "a prompt is already running in this session") from e
         end = await future  # ACP: the prompt response arrives when the turn ends
         return {"stopReason": end.get("stopReason"), "status": end.get("status")}
+
+    async def _set_approval_mode(self, params: dict[str, Any]) -> Any:
+        session_id = _session_id(params)
+        mode, duration = _option(params, "mode"), _option(params, "duration")
+        if mode is None:
+            raise s.RpcError(s.INVALID_PARAMS, "mode is required")
+        try:
+            return self.bridge.manager.set_approval_mode(session_id, mode, duration)
+        except SessionNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, f"no open session {session_id}") from e
+        except InvalidSessionOption as e:
+            raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
 
     async def _session_cancel(self, params: dict[str, Any]) -> Any:
         try:

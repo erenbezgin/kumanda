@@ -42,9 +42,11 @@ class FakeSession:
         async def turn():
             status = s.STATUS_COMPLETED
             if "write" in text:
+                name = ".env" if "secret" in text else "hello.txt"
                 decision = await self.manager.broker.request(
                     self.session_id,
-                    {"toolCallId": "toolu_w", "toolName": "Write", "title": "Write hello.txt", "kind": "edit"},
+                    {"toolCallId": "toolu_w", "toolName": "Write", "title": f"Write {name}", "kind": "edit",
+                     "rawInput": {"file_path": f"{self.cwd}\{name}", "content": "selam"}},
                 )
                 if decision.option_id == s.OPTION_DENY_AND_STOP:
                     status = s.STATUS_CANCELLED_BY_USER
@@ -85,9 +87,12 @@ def env(tmp_path):
     (projects / "app").mkdir(parents=True)
     (tmp_path / "outside").mkdir()
 
+    manager_ref = []
+
     @contextlib.contextmanager
-    def make(roots=(str(projects),), agy=False):
-        config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5)
+    def make(roots=(str(projects),), agy=False, max_mode="all"):
+        config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5,
+                        max_approval_mode=max_mode)
         store = Store(tmp_path / "kumanda.db")
         hub = Hub()
         registry = AgentRegistry(config, lambda c: [
@@ -103,6 +108,7 @@ def env(tmp_path):
         ])
         manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession,
                                  registry=registry)
+        manager_ref.append(manager)
         app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager))
         try:
             with TestClient(app) as client:
@@ -515,3 +521,121 @@ def test_git_methods_over_the_socket(env):
         assert peer.response(6)["error"]["code"] == s.PATH_NOT_ALLOWED
         peer.rpc(7, "git/log", path=str(app), limit=0)
         assert peer.response(7)["error"]["code"] == s.INVALID_PARAMS
+
+
+# ------------------------------------------------------------ approval modes
+
+
+def _resolved(peer):
+    return [m["params"]["update"] for m in peer.updates if m["params"]["update"]["sessionUpdate"] == "permission_resolved"]
+
+
+def test_modes_are_offered_per_agent_and_capped_by_config(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        result = Peer(ws).initialize()
+        assert result["maxApprovalMode"] == "all"
+        modes = {a["id"]: a["approvalModes"] for a in result["agents"]}
+        assert modes == {"claude": ["ask", "edits", "all"], "codex": ["ask", "edits"], "gemini": ["ask", "edits", "all"]}
+    with make(max_mode="edits") as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        assert peer.initialize()["agents"][0]["approvalModes"] == ["ask", "edits"]
+        peer.rpc(1, "session/new", cwd=str(projects))
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/set_approval_mode", sessionId=sid, mode="all")
+        assert peer.response(2)["error"]["code"] == s.INVALID_PARAMS
+
+
+def test_edits_mode_approves_a_write_in_the_folder_without_asking(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects))
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/set_approval_mode", sessionId=sid, mode="edits", duration="session")
+        assert peer.response(2)["result"] == {"mode": "edits", "duration": "session", "expiresAt": None}
+        changed = next(m for m in peer.updates if m["params"]["update"]["sessionUpdate"] == "approval_mode")
+        assert changed["params"]["update"]["mode"] == "edits"
+        peer.rpc(3, "session/prompt", sessionId=sid, prompt=[{"type": "text", "text": "write it"}])
+        response = peer.response(3)  # no session/request_permission came first: recv_until would have returned it
+        assert response["result"]["status"] == "completed"
+        [resolved] = _resolved(peer)
+        assert resolved["decidedBy"] == "auto:edits_in_folder" and resolved["optionId"] == "allow"
+        assert "reason" in resolved
+        assert not any(m.get("method") == "session/request_permission" for m in peer.updates)
+        peer.rpc(4, "session/list")
+        [info] = peer.response(4)["result"]["sessions"]
+        assert info["approvalMode"] == {"mode": "edits", "duration": "session", "expiresAt": None}
+
+
+def test_never_rules_still_ask_and_say_why(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects))
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/set_approval_mode", sessionId=sid, mode="all")
+        peer.response(2)
+        peer.rpc(3, "session/prompt", sessionId=sid, prompt=[{"type": "text", "text": "write the secret"}])
+        request = peer.recv_until(lambda m: m.get("method") == "session/request_permission")
+        assert request["params"]["autoApproval"]["rule"] == "secret_file"
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"],
+                      "result": {"outcome": {"outcome": "selected", "optionId": "deny"}}})
+        assert peer.response(3)["result"]["status"] == "completed"
+        assert _resolved(peer)[-1]["decidedBy"] == "client"
+
+
+def test_turning_a_mode_on_approves_what_is_waiting(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects))
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/prompt", sessionId=sid, prompt=[{"type": "text", "text": "write it"}])
+        request = peer.recv_until(lambda m: m.get("method") == "session/request_permission")
+        assert "autoApproval" not in request["params"]  # ask mode: nothing to explain
+        peer.rpc(3, "session/set_approval_mode", sessionId=sid, mode="edits", duration="turn")
+        peer.response(3)
+        assert peer.response(2)["result"]["status"] == "completed"
+        assert _resolved(peer)[-1]["decidedBy"] == "auto:edits_in_folder"
+        # "turn": back to ask when the turn ends.
+        modes = [m["params"]["update"] for m in peer.updates
+                 if m["params"]["update"]["sessionUpdate"] == "approval_mode"]
+        assert [(m["mode"], m["reason"]) for m in modes] == [("edits", "client"), ("ask", "turn_end")]
+
+
+def test_codex_cannot_get_all_and_bad_values_are_refused(env):
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects), agent="codex")
+        sid = peer.response(1)["result"]["sessionId"]
+        for i, params in enumerate([{"mode": "all"}, {"mode": "yolo"}, {"mode": "edits", "duration": "forever"}, {}]):
+            peer.rpc(10 + i, "session/set_approval_mode", sessionId=sid, **params)
+            assert peer.response(10 + i)["error"]["code"] == s.INVALID_PARAMS, params
+        peer.rpc(20, "session/set_approval_mode", sessionId="sess_nope", mode="edits")
+        assert peer.response(20)["error"]["code"] == s.SESSION_NOT_FOUND
+        peer.rpc(21, "session/set_approval_mode", sessionId=sid, mode="edits", duration="30m")
+        result = peer.response(21)["result"]
+        assert result["duration"] == "30m" and result["expiresAt"].endswith("Z")
+
+
+def test_timed_mode_expires(env, monkeypatch):
+    import kumanda_bridge.sessions as sessions_mod
+
+    monkeypatch.setattr(sessions_mod, "TIMED_SECONDS", 0.3)
+    make, projects, _ = env
+    with make() as client, client.websocket_connect("/ws") as ws:
+        peer = Peer(ws)
+        peer.initialize()
+        peer.rpc(1, "session/new", cwd=str(projects))
+        sid = peer.response(1)["result"]["sessionId"]
+        peer.rpc(2, "session/set_approval_mode", sessionId=sid, mode="all", duration="30m")
+        peer.response(2)
+        expired = peer.recv_until(lambda m: m.get("method") == "session/update"
+                                  and m["params"]["update"].get("reason") == "expired")
+        assert expired["params"]["update"]["mode"] == "ask"
