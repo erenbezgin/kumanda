@@ -22,6 +22,10 @@ typedef SocketConnector = Future<BridgeSocket> Function(Uri uri);
 /// Connects with dart:io. Pings keep the connection honest: if the bridge
 /// (or the USB/adb tunnel) stops answering, the socket closes and the client
 /// reconnects instead of waiting forever.
+///
+/// wss (the Tailscale address) is verified in full against the phone's trusted
+/// certificate authorities: there is deliberately no `badCertificateCallback`,
+/// so a certificate the phone does not trust is refused (transport_test.dart).
 Future<BridgeSocket> connectIoSocket(
   Uri uri, {
   Duration timeout = const Duration(seconds: 10),
