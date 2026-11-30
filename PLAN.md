@@ -141,13 +141,45 @@ oturumu kapatınca Claude sürecinin sonlanması. QR okuma emülatörde denenmed
   agy'nin attığı commit'in "bu oturum" ile işaretlenmesi, commit ve dosya diff'i,
   seçimlerin hatırlanması, oturumu kapatınca `agy acp` sürecinin sonlanması.
 
+## AŞAMA 5 — ONAY MODLARI (uygulandı, telefonda deneme bekliyor)
+
+- **Modlar:** oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" /
+  "Hepsini otomatik onayla"; süre bu turn / 30 dk / oturum. Telefondan
+  `session/set_approval_mode` ile değişir; açılınca bekleyen onaylardan izin verilenler
+  hemen geçer. `approvals.max_mode` en üst sınırı belirler.
+- **Kural motoru** (`bridge/kumanda_bridge/rules.py`, tek yer): her modda sorulanlar:
+  oturum klasörü dışı yollar (`..`, junction, UNC, ADS, ortama bağlı yollar), gizli
+  dosyalar, `.git` içi, toplu silme, force push, `reset --hard`, disk/sistem araçları,
+  registry, kapatma, indirip çalıştırma, kodlanmış PowerShell, config'teki ek kurallar.
+  Komutlar kaçışlardan ve uzun tirelerden arındırılıp karşılaştırılıyor. 150 birim test.
+- **Codex:** "Hepsini" sunulmuyor; "Düzenlemeler"de yalnızca dosya değişikliği onayları
+  otomatik, shell komutları her zaman soruluyor.
+- **Kayıt:** otomatik kararlar `permission_resolved` olarak `auto:<kural>` ve gerekçeyle;
+  mod açıkken yine de sorulan isteklerde `autoApproval` gerekçesi.
+- **Uygulama:** oturum ekranında her zaman görünen mod şeridi (otomatik modda renkli,
+  kalan süre, tek dokunuşla "Her şeyi sor"), mod seçici (sunulmayan modlar nedeniyle
+  gri), zaman çizelgesinde "Otomatik" rozeti, kartta "Otomatik onaylanmadı: …".
+- **Ek istekler:** `allowed_roots`'ta TEMP klasörü varsa köprü başlamıyor, izinli kökün
+  içindeki TEMP klasörlerinde oturum açılmıyor; onay kartında butonlar sabit, içerik
+  ayrı kayıyor (aynı anda tek kart, kalanların sayısı); agy düzenlemeleri diğer
+  agent'larla aynı renkli diff ile; test klasörleri `C:\kumanda-tmp` altında açılıp
+  sonunda siliniyor, testin açtığı IDE pencereleri kapatılıyor.
+- **Testler:** köprüde 367, uygulamada 124 test. Claude duman testi yeni test kökünde
+  geçti. Emülatörde gerçek agy ile: düzenleme kartında diff ve sabit butonlar,
+  "Düzenlemeler" modunda otomatik onay ve rozet, "Hepsini · bu turn" modunda
+  `git status`'un otomatik geçmesi, `.env` düzenlemesinin "gizli dosya" gerekçesiyle
+  sorulması, turn sonunda "Her şeyi sor"a dönüş, Codex'te "Hepsini"nin kapalı olması,
+  sonunda VS Code penceresinin kapatılıp test klasörünün silinmesi.
+- **Bilinen sınır:** köprü yalnızca agent'ın sorduğu işlemlere karar verebilir; agy
+  çalışma alanındaki dosyaları (`.env` dahil) sormadan okuyor (FINDINGS.md §5).
+
 ## Yol haritası
 
 | Aşama | Kapsam |
 |---|---|
 | **AŞAMA 3 — Çoklu agent** (uygulandı) | Gemini (`gemini --acp`) ve Codex (`codex app-server`) adapter'ları, ortak onay akışı; `initialize`'da agent başına durum (kurulu mu, giriş yapılmış mı); aynı klasörde birden fazla agent oturumu ve uygulamada uyarı; agent ikon/renkleri. |
 | **AŞAMA 4 — Antigravity, oturum seçenekleri, Git ekranı** (uygulandı) | Antigravity CLI (`agy`) adapter'ı; yeni oturumda aynı aile için CLI seçimi (Gemini: `gemini` ya da `agy`), model ve effort seçimi, IDE'de açma (`ide/open`); salt okunur Git ekranı (`git/status`, `git/log`, `git/diff`) ve uygulamada "Değişiklikler" sekmesi. |
-| **AŞAMA 5 — Onay modları** | Oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla", isteğe bağlı süreyle; köprü tarafında tek kural motoru ve hiçbir modda otomatik geçmeyen kurallar (aşağıda). |
+| **AŞAMA 5 — Onay modları** (uygulandı) | Oturum başına "Her şeyi sor" / "Düzenlemeleri otomatik onayla" / "Hepsini otomatik onayla", isteğe bağlı süreyle; köprü tarafında tek kural motoru ve hiçbir modda otomatik geçmeyen kurallar (aşağıda). |
 | **AŞAMA 6 — Dışarıdan bağlantı** | Tailscale ile köprüye USB/`adb reverse` olmadan erişim. |
 | **AŞAMA 7 — Arka plan bildirimleri** | Uygulama kapalı/arka plandayken onay istekleri ve turn sonları için bildirim. |
 
