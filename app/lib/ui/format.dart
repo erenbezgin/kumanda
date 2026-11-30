@@ -27,6 +27,13 @@ String relativeTime(DateTime? time, DateTime now) {
   return S.daysAgo(elapsed.inDays);
 }
 
+/// Local date and time, e.g. "30.11.2026 06:55".
+String formatTimestamp(DateTime time) {
+  final local = time.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(local.day)}.${two(local.month)}.${local.year} ${two(local.hour)}:${two(local.minute)}';
+}
+
 /// `9:05`, or `1:02:03` past an hour. Negative durations read as `0:00`.
 String formatCountdown(Duration remaining) {
   final total = remaining.isNegative ? 0 : remaining.inSeconds;
