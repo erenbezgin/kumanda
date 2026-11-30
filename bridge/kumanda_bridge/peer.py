@@ -4,7 +4,9 @@
 so could any program on this computer. Only a connection made by the
 Tailscale service (tailscaled) may carry trusted ``Tailscale-User-*`` headers,
 so the bridge looks the client's port up in the system TCP table and compares
-its owner with the service's process id.
+its owner with the service's process. On Windows the Tailscale service
+(tailscaled.exe) runs the backend in a child tailscaled.exe, which is the one
+that connects, so a direct child with the same program name counts too.
 """
 
 from __future__ import annotations
@@ -64,6 +66,44 @@ def tcp_owner_pid(client_port: int, server_port: int) -> int | None:
     return None
 
 
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong), ("th32ProcessID", ctypes.c_ulong),
+        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_ulong), ("cntThreads", ctypes.c_ulong),
+        ("th32ParentProcessID", ctypes.c_ulong), ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_ulong),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+_TH32CS_SNAPPROCESS = 0x00000002
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+
+def process_info(pid: int) -> tuple[int, str] | None:
+    """``(parent pid, exe name)`` of a running process; needs no rights on it."""
+    if os.name != "nt":
+        return None
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    snapshot = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == _INVALID_HANDLE:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            if entry.th32ProcessID == pid:
+                return int(entry.th32ParentProcessID), entry.szExeFile
+            ok = k32.Process32NextW(snapshot, ctypes.byref(entry))
+        return None
+    finally:
+        k32.CloseHandle(snapshot)
+
+
 class _SERVICE_STATUS_PROCESS(ctypes.Structure):
     _fields_ = [(name, ctypes.c_ulong) for name in (
         "dwServiceType", "dwCurrentState", "dwControlsAccepted", "dwWin32ExitCode",
@@ -109,8 +149,10 @@ def service_peer_check(
     *,
     owner: Callable[[int, int], int | None] = tcp_owner_pid,
     service_pid: Callable[[str], int | None] = service_pid,
+    process_info: Callable[[int], tuple[int, str] | None] = process_info,
 ) -> PeerCheck:
-    """A check that accepts only connections made by ``service``'s process."""
+    """A check that accepts only connections made by ``service``'s process or
+    a direct child of it running the same program."""
 
     def check(client_port: int, server_port: int) -> str | None:
         try:
@@ -122,8 +164,14 @@ def service_peer_check(
             return f"'{service}' servisi çalışmıyor"
         if actual is None:
             return "bağlantının sahibi TCP tablosunda yok"
-        if actual != expected:
-            return f"bağlantıyı '{service}' servisi değil, başka bir süreç (PID {actual}) açtı"
-        return None
+        if actual == expected:
+            return None
+        try:
+            child, parent = process_info(actual), process_info(expected)
+        except OSError as e:
+            return f"bağlantının sahibi bulunamadı ({e})"
+        if child and parent and child[0] == expected and child[1].lower() == parent[1].lower():
+            return None
+        return f"bağlantıyı '{service}' servisi değil, başka bir süreç (PID {actual}) açtı"
 
     return check

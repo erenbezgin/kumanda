@@ -5,7 +5,7 @@ import socket
 
 import pytest
 
-from kumanda_bridge.peer import service_peer_check, service_pid, tcp_owner_pid
+from kumanda_bridge.peer import process_info, service_peer_check, service_pid, tcp_owner_pid
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows-specific")
 
@@ -32,7 +32,8 @@ def test_service_pid_of_a_running_and_a_missing_service():
 def test_peer_check_accepts_only_the_service_process():
     check = service_peer_check("Tailscale", owner=lambda c, s: 1234, service_pid=lambda name: 1234)
     assert check(50000, 8766) is None
-    assert "PID 99" in service_peer_check(owner=lambda c, s: 99, service_pid=lambda n: 1234)(1, 2)
+    assert "PID 99" in service_peer_check(owner=lambda c, s: 99, service_pid=lambda n: 1234,
+                                          process_info=lambda pid: None)(1, 2)
     assert "çalışmıyor" in service_peer_check(owner=lambda c, s: 99, service_pid=lambda n: None)(1, 2)
     assert "TCP tablosunda yok" in service_peer_check(owner=lambda c, s: None, service_pid=lambda n: 5)(1, 2)
 
@@ -40,3 +41,21 @@ def test_peer_check_accepts_only_the_service_process():
         raise OSError(5, "denied")
 
     assert "bulunamadı" in service_peer_check(owner=broken, service_pid=lambda n: 5)(1, 2)
+
+
+def test_peer_check_accepts_the_services_child_running_the_same_program():
+    """tailscaled.exe (service) starts a child tailscaled.exe that makes the serve connections."""
+    procs = {1234: (700, "tailscaled.exe"), 5678: (1234, "TAILSCALED.EXE"), 99: (1234, "python.exe"),
+             42: (7, "tailscaled.exe")}
+    check = service_peer_check(owner=lambda c, s: c, service_pid=lambda n: 1234, process_info=procs.get)
+    assert check(5678, 8766) is None
+    assert "PID 99" in check(99, 8766)  # a child, but another program
+    assert "PID 42" in check(42, 8766)  # same program, not a child of the service
+
+
+@windows_only
+def test_process_info_of_this_process():
+    parent, exe = process_info(os.getpid())
+    assert parent == os.getppid()
+    assert exe.lower().startswith("python")
+    assert process_info(0xFFFFFFF0) is None
