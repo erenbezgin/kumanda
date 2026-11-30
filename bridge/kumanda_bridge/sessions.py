@@ -10,7 +10,7 @@ from contextlib import suppress
 from typing import Any, Protocol
 
 from . import schema as s
-from .agents import CLAUDE, CODEX, GEMINI, AgentRegistry, AgentStatus
+from .agents import CLAUDE, CODEX, GEMINI, GEMINI_CLI, AgentRegistry, AgentStatus
 from .config import Config, resolve_session_cwd
 from .errors import AgentStartError, SessionNotFound
 from .hub import Hub
@@ -54,7 +54,9 @@ def agent_session_factory(manager: SessionManager, session_id: str, cwd: str, st
     if status.id == GEMINI:
         from .adapters.acp import GeminiSession
 
-        return GeminiSession(session_id=session_id, cwd=cwd, command=status.command, broker=manager.broker,
+        gemini_cli = status.backend(GEMINI_CLI)
+        command = gemini_cli.command if gemini_cli else status.command
+        return GeminiSession(session_id=session_id, cwd=cwd, command=command, broker=manager.broker,
                              emit=emit, on_agent_info=on_agent_info)
     from .adapters.claude import ClaudeSession
 
@@ -163,6 +165,10 @@ class SessionManager:
         status = self.registry.get(agent, fresh=True)
         if status is None:
             raise AgentStartError(f"unknown agent: {agent}")
+        if agent == GEMINI:  # until the Antigravity adapter: only Gemini CLI
+            backend = status.backend(GEMINI_CLI)
+            if backend is not None and not backend.available:
+                raise AgentStartError(backend.message)
         if not status.available:
             raise AgentStartError(status.message)
         session_id = f"sess_{uuid.uuid4().hex}"

@@ -239,8 +239,9 @@ def test_agents_report_their_status_and_only_available_ones_start(env):
         agents = peer.initialize()["agents"]
         assert [(a["id"], a["status"]) for a in agents] == [
             ("claude", "available"), ("codex", "available"), ("gemini", "not_logged_in")]
-        assert agents[2] == {"id": "gemini", "title": "Gemini CLI", "status": "not_logged_in",
-                             "message": "GEMINI_API_KEY ayarlanmamış."}
+        assert {k: agents[2][k] for k in ("id", "title", "status", "message", "defaultBackend")} == {
+            "id": "gemini", "title": "Gemini CLI", "status": "not_logged_in",
+            "message": "GEMINI_API_KEY ayarlanmamış.", "defaultBackend": "gemini-cli"}
         peer.rpc(1, "session/new", cwd=str(projects), agent="codex")
         sid = peer.response(1)["result"]["sessionId"]
         peer.rpc(2, "session/list")

@@ -73,12 +73,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.info("Token: %s (QR kodu tekrar görmek için --qr)", config.data_dir / TOKEN_FILE_NAME)
 
     registry = AgentRegistry(config)
-    for status in registry.statuses():
-        where = f" ({status.command[-1]})" if status.command else ""
-        if status.available:
-            log.info("%s: hazır%s", status.title, where)
+    for _agent, backend in registry.backends():
+        where = f" ({backend.command[-1]})" if backend.command else ""
+        if backend.available:
+            log.info("%s: hazır%s", backend.title, where)
         else:
-            log.warning("%s: %s%s", status.title, status.message, where)
+            log.warning("%s: %s%s", backend.title, backend.message, where)
     if config.allowed_roots:
         for root in config.allowed_roots:
             log.info("İzinli kök: %s", root)

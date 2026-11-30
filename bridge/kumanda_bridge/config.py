@@ -56,6 +56,7 @@ class Config:
     codex_cli_path: str | None = None
     gemini_cli_path: str | None = None
     gemini_node_path: str | None = None
+    antigravity_cli_path: str | None = None
 
 
 # --------------------------------------------------------------------------- paths
@@ -286,6 +287,8 @@ def parse_config(
     gemini = _table(raw, "gemini")
     gemini_cli_path = _string(gemini, "cli_path", "").strip() or None
     gemini_node_path = _string(gemini, "node_path", "").strip() or None
+    antigravity = _table(raw, "antigravity")
+    antigravity_cli_path = _string(antigravity, "cli_path", "").strip() or None
 
     permissions = _table(raw, "permissions")
     timeout = float(_number(permissions, "timeout_seconds", 600, integer=False))
@@ -314,6 +317,7 @@ def parse_config(
         codex_cli_path=codex_cli_path,
         gemini_cli_path=gemini_cli_path,
         gemini_node_path=gemini_node_path,
+        antigravity_cli_path=antigravity_cli_path,
     )
 
 

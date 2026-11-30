@@ -9,9 +9,12 @@ from kumanda_bridge.agents import (
     NOT_LOGGED_IN,
     AgentRegistry,
     AgentStatus,
+    Backend,
+    antigravity_signed_in,
     check_agents,
     claude_signed_in,
     codex_signed_in,
+    find_antigravity,
     find_codex,
     find_gemini,
     gemini_signed_in,
@@ -87,6 +90,29 @@ def test_gemini_config_and_missing_node(tmp_path):
     assert find_gemini(None, None, env={}, which=lambda n: None) == (None, "none")
 
 
+# ------------------------------------------------------------- antigravity
+
+
+def test_antigravity_search_order(tmp_path):
+    home = tmp_path / "home"
+    installed = touch(home / ".gemini/bin/agy.exe")
+    configured = touch(tmp_path / "custom/agy.exe")
+    assert find_antigravity(str(configured), home=home) == (str(configured), "config")
+    assert find_antigravity(None, home=home, which=lambda n: "X:/agy.exe") == (str(installed), "installer")
+    installed.unlink()
+    assert find_antigravity(None, home=home, which=lambda n: "X:/agy.exe") == ("X:/agy.exe", "path")
+    assert find_antigravity(None, home=home, which=lambda n: None) == (None, "none")
+    assert find_antigravity(str(tmp_path / "nope.exe"), home=home) == (None, "config_missing")
+
+
+def test_antigravity_sign_in_uses_the_credential_store_or_a_key():
+    seen = []
+    assert antigravity_signed_in({}, lambda target: seen.append(target) or True)
+    assert seen == ["gemini:antigravity"]
+    assert not antigravity_signed_in({}, lambda target: False)
+    assert antigravity_signed_in({"GEMINI_API_KEY": "x"}, lambda target: False)
+
+
 # ----------------------------------------------------------------- sign-in
 
 
@@ -131,6 +157,7 @@ def test_each_agent_gets_a_status_and_a_reason(machine):
         home=machine["home"],
         which=lambda name: None,
         desktop=lambda home: [machine["codex"]],
+        credential=lambda target: False,
     )
     by_id = {s.id: s for s in statuses}
     assert [s.id for s in statuses] == ["claude", "codex", "gemini"]
@@ -143,7 +170,33 @@ def test_each_agent_gets_a_status_and_a_reason(machine):
         "title": "Codex",
         "status": "not_logged_in",
         "message": by_id["codex"].message,
+        "defaultBackend": "codex-cli",
+        "backends": [{"id": "codex-cli", "title": "Codex CLI", "status": "not_logged_in",
+                      "message": by_id["codex"].message}],
     }
+    assert [b.id for b in by_id["gemini"].all_backends()] == ["gemini-cli", "antigravity"]
+
+
+def test_gemini_takes_the_status_of_its_best_backend(machine):
+    agy = touch(machine["home"] / ".gemini/bin/agy.exe")
+    statuses = check_agents(Config(), env=machine["env"], home=machine["home"], which=lambda name: None,
+                            desktop=lambda home: [], credential=lambda target: target == "gemini:antigravity")
+    gemini = next(s for s in statuses if s.id == "gemini")
+    assert gemini.status == AVAILABLE and gemini.command == (str(agy),)
+    assert gemini.backend().id == "antigravity"
+    assert gemini.backend("gemini-cli").status == NOT_INSTALLED
+    assert gemini.backend("nope") is None
+    assert gemini.to_json()["defaultBackend"] == "antigravity"
+    # Not signed in: the agent says so instead of "not installed".
+    statuses = check_agents(Config(), env=machine["env"], home=machine["home"], which=lambda name: None,
+                            desktop=lambda home: [], credential=lambda target: False)
+    gemini = next(s for s in statuses if s.id == "gemini")
+    assert gemini.status == NOT_LOGGED_IN and "agy" in gemini.message
+
+
+def test_single_backend_agents_wrap_themselves():
+    status = AgentStatus("claude", "Claude Code", AVAILABLE, "Hazır", ("claude.exe",))
+    assert status.backend() == Backend("claude-code", "Claude Code", AVAILABLE, "Hazır", ("claude.exe",))
 
 
 def test_registry_caches_statuses():

@@ -45,6 +45,13 @@ cli_path = ""
 # gemini.js'i çalıştıracak node.exe. Boşsa PATH'teki node kullanılır.
 node_path = ""
 
+[antigravity]
+# Antigravity CLI'ının (agy.exe) yolu. Boş bırakılırsa sırayla aranır:
+#   1) ~\.gemini\bin\agy.exe
+#   2) PATH'teki agy.exe
+# Google hesabıyla giriş çalışır: bilgisayarda bir kez 'agy' çalıştırıp giriş yapın.
+cli_path = ""
+
 [permissions]
 # Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).
 timeout_seconds = 600
