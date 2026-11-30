@@ -13,6 +13,11 @@ Uses your logins and costs a few turns of each agent. Run from bridge/:
 
     .venv\Scripts\python scripts\smoke_agents.py            # every available agent
     .venv\Scripts\python scripts\smoke_agents.py codex      # only Codex
+    .venv\Scripts\python scripts\smoke_agents.py gemini/antigravity --model gemini-3.8-flash --effort low ^
+        --workspace-dir %USERPROFILE%\kumanda-smoke
+
+A target is ``agent`` or ``agent/backend``. agy does not ask before writing
+files under %TEMP% (FINDINGS.md §5), so test it with --workspace-dir outside it.
 """
 
 from __future__ import annotations
@@ -77,11 +82,14 @@ class Client:
         return self.updates[-1]["seq"] if self.updates else 0
 
 
-async def smoke(client: Client, agent: str, project: Path) -> None:
+async def smoke(client: Client, target: str, project: Path, options: dict[str, str]) -> None:
     project.mkdir(parents=True, exist_ok=True)
-    created = await client.call("session/new", cwd=str(project), agent=agent)
+    agent, _, backend = target.partition("/")
+    params = {**options, **({"backend": backend} if backend else {})}
+    created = await client.call("session/new", cwd=str(project), agent=agent, **params)
     sid = created["sessionId"]
-    log(f"{agent}: session {sid}")
+    log(f"{target}: session {sid} via {created.get('backend')}, model {created.get('model')}, "
+        f"effort {created.get('effort')}")
     try:
         mark = client.last_seq()
         result = await client.call("session/prompt", sessionId=sid, prompt=[{"type": "text", "text": GREETING}])
@@ -104,36 +112,49 @@ async def smoke(client: Client, agent: str, project: Path) -> None:
         log(f"{agent}: session closed")
 
 
-async def main_async(bridge: BridgeProcess, workspace: Workspace, wanted: list[str]) -> list[str]:
+async def main_async(bridge: BridgeProcess, workspace: Workspace, wanted: list[str],
+                     options: dict[str, str]) -> list[str]:
     failures: list[str] = []
     async with websockets.connect(f"ws://127.0.0.1:{bridge.port}/ws", proxy=None, max_size=8_000_000) as ws:
         client = Client(ws)
         info = await client.call("initialize", token=bridge.token, clientInfo={"name": "smoke", "version": "0"})
+        available = set()
         for agent in info["agents"]:
-            log(f"agent {agent['id']}: {agent['status']} - {agent['message']}")
-        available = [a["id"] for a in info["agents"] if a["status"] == "available"]
-        for agent in wanted or available:
-            if agent not in available:
-                log(f"{agent}: skipped, not available")
+            for backend in agent.get("backends") or []:
+                log(f"{agent['id']}/{backend['id']}: {backend['status']} - {backend['message']}")
+                if backend["status"] == "available":
+                    available.add(f"{agent['id']}/{backend['id']}")
+            if agent["status"] == "available":
+                available.add(agent["id"])
+        for target in wanted or sorted(a for a in available if "/" not in a):
+            if target not in available:
+                log(f"{target}: skipped, not available")
                 continue
             try:
-                await smoke(client, agent, workspace.projects / f"{agent}-{int(time.time())}")
+                name = target.replace("/", "-")
+                await smoke(client, target, workspace.projects / f"{name}-{int(time.time())}", options)
             except Exception as e:
-                log(f"{agent}: FAILED: {e}")
-                failures.append(agent)
+                log(f"{target}: FAILED: {e}")
+                failures.append(target)
         client.reader.cancel()
     return failures
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("agents", nargs="*", help="agents to test (default: every available one)")
+    parser.add_argument("agents", nargs="*", help="agent or agent/backend to test (default: every available agent)")
+    parser.add_argument("--model", help="model for session/new")
+    parser.add_argument("--effort", help="effort for session/new")
+    parser.add_argument("--workspace-dir", type=Path, help="create the workspace in this folder instead of %%TEMP%%")
     parser.add_argument("--keep", action="store_true", help="keep the workspace")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-    workspace = Workspace(Path(tempfile.mkdtemp(prefix="kumanda-smoke-")))
+    if args.workspace_dir:
+        args.workspace_dir.mkdir(parents=True, exist_ok=True)
+    workspace = Workspace(Path(tempfile.mkdtemp(prefix="kumanda-smoke-", dir=args.workspace_dir)))
+    options = {k: v for k, v in (("model", args.model), ("effort", args.effort)) if v}
     port = free_port()
     workspace.write_config(port, None)
     bridge = BridgeProcess(workspace, port)
@@ -141,7 +162,7 @@ def main() -> int:
     try:
         bridge.start()
         bridge.wait_healthy()
-        failures = asyncio.run(main_async(bridge, workspace, args.agents))
+        failures = asyncio.run(main_async(bridge, workspace, args.agents, options))
     finally:
         bridge.stop()
     log("SMOKE PASSED" if not failures else f"SMOKE FAILED: {', '.join(failures)}")
