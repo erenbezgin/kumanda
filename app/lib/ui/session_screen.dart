@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/strings.dart';
+import '../notifications/notification_controller.dart';
 import '../protocol/jsonrpc.dart';
 import '../protocol/models.dart';
 import '../state/bridge_store.dart';
@@ -23,9 +24,10 @@ import 'widgets/shared_folder_warning.dart';
 import 'widgets/timeline_tiles.dart';
 
 class SessionScreen extends ConsumerStatefulWidget {
-  const SessionScreen({super.key, required this.sessionId});
+  const SessionScreen({super.key, required this.sessionId, this.initialPermissionId});
 
   final String sessionId;
+  final String? initialPermissionId;
 
   @override
   ConsumerState<SessionScreen> createState() => _SessionScreenState();
@@ -33,6 +35,7 @@ class SessionScreen extends ConsumerStatefulWidget {
 
 class _SessionScreenState extends ConsumerState<SessionScreen> {
   final _prompt = TextEditingController();
+  late final NotificationController _notifications;
   bool _sending = false;
   String? _historyError;
 
@@ -41,11 +44,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    _notifications = ref.read(notificationControllerProvider);
+    _notifications.setActiveSession(_id);
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureHistory());
   }
 
   @override
   void dispose() {
+    _notifications.setActiveSession(null);
     _prompt.dispose();
     super.dispose();
   }
@@ -160,7 +166,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
   void _answer(PendingApproval approval, PermissionDecision decision, String? note) {
     if (!ref.read(bridgeStoreProvider.notifier).answer(approval, decision, note: note)) {
       showError(context, S.answerNeedsConnection);
+      return;
     }
+    unawaited(_notifications.cancelApproval(approval.request.permissionId));
   }
 
   @override
@@ -179,6 +187,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final timeline = state.timeline(_id);
     final items = timeline.items;
     final approvals = state.approvalsFor(_id);
+    final shownApproval = approvals.isEmpty
+        ? null
+        : widget.initialPermissionId == null
+        ? approvals.first
+        : approvals.firstWhere(
+            (a) => a.request.permissionId == widget.initialPermissionId,
+            orElse: () => approvals.first,
+          );
     final loading = ref.read(bridgeStoreProvider.notifier).isLoadingHistory(_id);
     final sessionState = info?.state ?? SessionState.unknown;
     final running = sessionState == SessionState.running;
@@ -221,22 +237,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               },
             ),
           ),
-          if (approvals.isNotEmpty) ...[
+          if (shownApproval != null) ...[
             if (approvals.length > 1)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(S.moreApprovals(approvals.length - 1), style: theme.textTheme.labelMedium),
               ),
-            // One card at a time, oldest first. Its middle scrolls inside this
-            // bound; the answers stay visible above the prompt bar.
+            // One card at a time, oldest first (or the tapped notification's approval).
+            // Its middle scrolls inside this bound; the answers stay visible above the prompt bar.
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.55),
               child: ApprovalCard(
-                key: ValueKey(approvals.first.request.permissionId),
-                request: approvals.first.request,
-                sent: approvals.first.sent,
+                key: ValueKey(shownApproval.request.permissionId),
+                request: shownApproval.request,
+                sent: shownApproval.sent,
                 enabled: connected,
-                onAnswer: (decision, note) => _answer(approvals.first, decision, note),
+                onAnswer: (decision, note) => _answer(shownApproval, decision, note),
               ),
             ),
           ],

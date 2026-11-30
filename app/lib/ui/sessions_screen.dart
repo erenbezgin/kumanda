@@ -11,6 +11,7 @@ import '../state/providers.dart';
 import 'format.dart';
 import 'new_session_sheet.dart';
 import 'session_screen.dart';
+import 'settings_screen.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/connection_banner.dart';
 
@@ -74,6 +75,13 @@ class SessionsScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text(S.sessionsTitle),
         actions: [
+          IconButton(
+            tooltip: S.settingsTitle,
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+            ),
+          ),
           PopupMenuButton<String>(
             onSelected: (choice) => switch (choice) {
               'refresh' => _refresh(context, ref),
