@@ -13,7 +13,7 @@ yapılan keşfin sonuçlarıdır. "Test edildi" diye işaretlenen her şey bu ma
 | Claude Code | ✅ Kurulu, giriş yapılmış | 2.1.330 | npm global (`claude.ps1` / `claude.cmd`) |
 | Codex CLI | ⚠️ PATH'te yok, ama gömülü | codex-cli 0.167.0-alpha.4.1 | Codex masaüstü uygulamasının içinde: `~\.codex\plugins\.plugin-appserver\codex.exe`. Giriş yapılmış. |
 | Gemini CLI | ⚠️ Kurulu, **giriş yapılmamış** | 0.70.0 | npm global. Auth yok → istek atılamıyor. |
-| Antigravity CLI (`agy`) | ❌ Kurulu değil | — | Sadece Antigravity IDE (VS Code fork'u, 1.107.0) var; IDE'nin CLI'ı agent çalıştırmıyor. |
+| Antigravity CLI (`agy`) | ❌ Kurulu değil (AŞAMA 4'te ✅ 1.5.20, §5) | — | Sadece Antigravity IDE (VS Code fork'u, 1.107.0) var; IDE'nin CLI'ı agent çalıştırmıyor. |
 
 **Yapılması gerekenler (kullanıcı):**
 - Gemini: `gemini` komutunu bir kez etkileşimli çalıştırıp Google ile giriş yap
@@ -136,7 +136,8 @@ turu, mesaj parçası, araç çağrısı, izin isteği / cevabı, bitiş). Böyl
 ## 4. AŞAMA 3 güncellemesi (2026-11-29, test edildi)
 
 **Codex (`codex app-server`, masaüstü uygulamasının gömülü exe'si, codex-cli 0.171.0-alpha.13):**
-- Konum: `C:\Program Files\WindowsApps\OpenAI.Codex_<sürüm>_x64__…ppesources\codex.exe`.
+- Konum: `C:\Program Files\WindowsApps\OpenAI.Codex_<sürüm>_x64__…pp
+esources\codex.exe`.
   WindowsApps klasörü listelenemiyor; yol, kullanıcının MSIX paket kaydındaki
   `PackageRootFolder` değerinden bulunuyor (`HKCU\Software\Classes\Local Settings\…\AppModel\Repository\Packages`).
   Exe doğrudan çalıştırılabiliyor. Yanında `rg.exe` ve sandbox yardımcıları var.
@@ -168,6 +169,65 @@ turu, mesaj parçası, araç çağrısı, izin isteği / cevabı, bitiş). Böyl
   kapatınca hepsi sonlanıyor (cmd.exe sarmalayıcısı kullanılmadan).
 - Bu makinede `~/.gemini/bin/agy.exe` (Antigravity CLI) de artık kurulu; ileride ayrı
   bir adapter olarak değerlendirilebilir.
+
+## 5. AŞAMA 4 güncellemesi: Antigravity CLI (`agy`) (2026-11-30, test edildi)
+
+Sürüm 1.5.20, `~/.gemini/bin/agy.exe` (tek Go exe, ~245 MB; yanında otomatik
+güncelleyicinin bıraktığı `agy.exe.old.*` kopyaları ve `agy.version.json`).
+
+- **ACP yerleşik:** `agy acp` (stdio JSON-RPC, varsayılan). `initialize` →
+  `protocolVersion: 1`, `loadSession`, `session/{resume,close,load,list}`, 4 auth yöntemi
+  (`oauth-personal`, `oauth-business`, `gemini-api-key`, `agent-platform`). Bu, FINDINGS
+  §2.4'teki "çelişkili kaynaklar" sorusunu kapatıyor: ayrı bir sarmalayıcı gerekmiyor.
+- **Google hesabıyla giriş çalışıyor** (Gemini CLI'ın aksine). Belirteç Windows Kimlik
+  Bilgisi Yöneticisi'nde, genel (generic) kimlik bilgisi olarak `gemini:antigravity`
+  hedef adıyla tutuluyor; `session/new` ayrıca `authenticate` istemeden oturum açıyor
+  (log: `ChainedAuth: authenticated via keyring`). Köprü giriş durumunu bu kimlik
+  bilgisinin varlığından (ya da `GEMINI_API_KEY`) anlıyor; süreç başlatmıyor.
+- **TTY'siz asılma (#318) bu sürümde tekrarlanmadı:** `agy -p … --output-format
+  stream-json` stdin `/dev/null`'a bağlıyken de, hiç kapanmayan açık bir pipe'a bağlıyken
+  de ~5–15 sn'de `result` yazıp çıktı. `agy acp` pipe'larla sorunsuz çalışıyor. ConPTY
+  (pywinpty) gerekmedi.
+- **Headless:** `-p` + `--output-format stream-json` olayları: `init` (araçlar,
+  `permission_mode: request-review`), `step_update` (`text_delta`), `result`.
+  `--input-format stream-json` çok turlu. Köprü ACP'yi kullanıyor, headless'ı değil.
+- **Modeller:** `agy models` (giriş gerekli, ağdan) model kimliklerini effort ekiyle
+  listeliyor: `gemini-4-neon-high`, `gemini-3.8-flash-low`, `claude-opus-5-5-medium`, …
+  ACP `session/new` aynı listeyi `models.availableModels` olarak, ayrıca
+  `configOptions` (`model`, `thought_level`, `mode`) olarak döndürüyor.
+  `session/set_model {modelId: "gemini-3.8-flash-low"}` modeli ve effort'u birlikte
+  değiştiriyor (doğrulandı). `thought_level` seçenekleri modele göre değişiyor (Flash'ta
+  `xhigh` yok).
+- **Modlar:** `default` ("Ask before edits and commands"), `accept-edits`, `auto`,
+  `plan`. Köprü `default` kullanıyor.
+- **Onaylar:** `session/request_permission`, seçenekler `allow` (`allow_once`) ve
+  `deny` (`reject_once`). `tool_call` güncellemeleri ACP alanlarına ek olarak `name`
+  (`write_file`, `edit_file`, `read_file`, `run_command`) ve `args` taşıyor; düzenlemelerde
+  `content: [{type: "diff", path, oldText, newText}]`.
+  - Normal bir proje klasöründe `default` modda **her** dosya yazma/düzenleme, çalışma
+    alanı dışındaki okumalar ve komutlar soruluyor (kullanıcının IDE ayarlarında
+    `permissionPreset: TURBO` ve `nonWorkspaceFileAccessPolicy: ALLOW` olsa bile).
+  - **Dikkat:** çalışma klasörü `%LOCALAPPDATA%\Temp` altındaysa agy dosya yazma ve
+    düzenlemeleri (klasör dışındakiler dahil) **sormadan** yapıyor, yalnızca komutları
+    soruyor; geçici klasörleri karalama alanı sayıyor gibi. Temp klasörleri
+    `allowed_roots`'a eklenmemeli.
+  - `~/.gemini/antigravity-cli/settings.json`'daki `permissions.ask` kuralları
+    (`write_file(*)` vb.) ve `--settings` bayrağı `agy acp`'de bu davranışı
+    değiştirmedi.
+- **Diğer bildirimler:** `usage_update`, `session_info_update` (otomatik başlık),
+  `config_option_update`, `available_commands_update`; köprü bunları göstermiyor.
+
+**IDE yolları (bu makine):** `%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe`,
+`…\Antigravity IDE\Antigravity IDE.exe` (VS Code çatalı), `…\cursor\Cursor.exe`.
+`…\Antigravity\Antigravity.exe` ayrı bir masaüstü uygulaması, IDE değil. Köprü
+`.cmd` sarmalayıcılarını değil exe'leri klasör argümanıyla doğrudan çalıştırıyor.
+
+**Model listeleri:** Claude CLI'ın `initialize` kontrol cevabı (`get_server_info()`)
+`models[]` içinde `value`, `displayName`, `supportedEffortLevels` veriyor. Codex
+app-server'da `model/list` model başına `supportedReasoningEfforts` ve
+`defaultReasoningEffort` veriyor; model `thread/start.model`, effort `turn/start.effort`
+ile seçiliyor. Gemini CLI'dan giriş olmadan liste alınamıyor; köprü paket içindeki
+bilinen adları kullanıyor, effort yok, model `-m` bayrağıyla veriliyor.
 
 ## Kaynaklar
 
