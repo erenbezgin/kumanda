@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -58,8 +59,17 @@ def close_ide_windows(folder: Path) -> list[str]:
 def remove_run_folder(folder: Path) -> bool:
     """Close IDE windows on it, delete it, and the base folder if nothing else is left there."""
     close_ide_windows(folder)
+
+    def writable_then_retry(function, path, _error):
+        # git keeps its object files read-only; Windows will not delete those as they are.
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+
     for _ in range(20):  # an IDE or browser may hold files for a moment after closing
-        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            shutil.rmtree(folder, onerror=writable_then_retry)
+        except OSError:
+            pass
         if not folder.exists():
             break
         time.sleep(0.5)
