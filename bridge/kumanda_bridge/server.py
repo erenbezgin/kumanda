@@ -26,7 +26,7 @@ from .hub import Connection, Hub
 from .identity import TailscaleGuard, TailscaleIdentityMiddleware
 from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
-from .security import verify_token
+from .security import read_token, verify_token
 from .sessions import CLOSED_BRIDGE_SHUTDOWN, CLOSED_BY_CLIENT, SessionManager
 from .store import Store
 
@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 AUTH_TIMEOUT_SECONDS = 10.0
+# How often the token file is checked for a `rotate-token` from another process.
+TOKEN_WATCH_SECONDS = 2.0
 FAILED_AUTH_DELAY_SECONDS = 0.5
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_AUTH_TIMEOUT = 4408
@@ -59,6 +61,8 @@ class Bridge:
     manager: SessionManager
     catalog: ModelCatalog = field(default_factory=ModelCatalog)
     ides: list[Ide] = field(default_factory=list)
+    # Where the token lives; watched so `rotate-token` takes effect while running.
+    token_dir: Path | None = None
 
     def agents(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """Agent statuses with each backend's models; starts fetching stale model lists."""
@@ -451,13 +455,32 @@ class ClientConnection:
             raise s.RpcError(s.PATH_NOT_ALLOWED, str(e)) from e
 
 
+async def watch_token(bridge: Bridge) -> None:
+    """Switch to a token written by `rotate-token` and cut every client using the old one."""
+    assert bridge.token_dir is not None
+    while True:
+        await asyncio.sleep(TOKEN_WATCH_SECONDS)
+        new = await asyncio.to_thread(read_token, bridge.token_dir)
+        if new is None or new == bridge.token:
+            continue
+        bridge.token = new
+        count = await bridge.hub.close_all(CLOSE_UNAUTHORIZED, "token rotated")
+        log.warning("Token yenilendi: eski token artık geçersiz, %d bağlantı kesildi. Telefonu yeniden eşleştirin.",
+                    count)
+
+
 def create_app(bridge: Bridge, tailscale: TailscaleGuard | None = None) -> FastAPI:
     """The bridge's ASGI app; with ``tailscale``, connections on its port must pass that guard."""
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bridge.manager.recover()
         bridge.agents()  # start listing models in the background
+        watcher = asyncio.create_task(watch_token(bridge)) if bridge.token_dir is not None else None
         yield
+        if watcher is not None:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
         await bridge.catalog.close()
         await bridge.manager.close_all(CLOSED_BRIDGE_SHUTDOWN)
 

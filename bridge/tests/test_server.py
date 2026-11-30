@@ -91,7 +91,7 @@ def env(tmp_path):
     manager_ref = []
 
     @contextlib.contextmanager
-    def make(roots=(str(projects),), agy=False, max_mode="all", tailscale=None):
+    def make(roots=(str(projects),), agy=False, max_mode="all", tailscale=None, token_dir=None):
         config = Config(allowed_roots=tuple(roots), data_dir=tmp_path / ".data", permission_timeout_seconds=5,
                         max_approval_mode=max_mode)
         store = Store(tmp_path / "kumanda.db")
@@ -110,7 +110,8 @@ def env(tmp_path):
         manager = SessionManager(config=config, store=store, hub=hub, cli_path=None, session_factory=FakeSession,
                                  registry=registry)
         manager_ref.append(manager)
-        app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager), tailscale)
+        app = create_app(Bridge(config=config, token=TOKEN, store=store, hub=hub, manager=manager,
+                                token_dir=token_dir), tailscale)
         try:
             with TestClient(app) as client:
                 yield client
@@ -714,3 +715,31 @@ def test_headers_mean_nothing_on_the_normal_port(env):
             assert ws.receive_json()["error"]["code"] == s.AUTH_REQUIRED
         assert client.get("http://testserver:8765/healthz").status_code == 200
     assert calls == []
+
+
+# ------------------------------------------------------------------ rotate-token
+
+
+def test_rotated_token_cuts_connected_clients_and_replaces_the_old_one(env, monkeypatch, tmp_path):
+    from kumanda_bridge.security import TOKEN_FILE_NAME, load_or_create_token
+
+    monkeypatch.setattr(server_mod, "TOKEN_WATCH_SECONDS", 0.05)
+    make, _, _ = env
+    token_dir = tmp_path / "tokens"
+    token_dir.mkdir()
+    (token_dir / TOKEN_FILE_NAME).write_text(TOKEN, encoding="utf-8")
+    with make(token_dir=token_dir) as client:
+        with client.websocket_connect("/ws") as ws:
+            Peer(ws).initialize()
+            new, created = load_or_create_token(token_dir, rotate=True)
+            assert created and new != TOKEN
+            with pytest.raises(WebSocketDisconnect) as closed:
+                while True:
+                    ws.receive_json()
+            assert closed.value.code == CLOSE_UNAUTHORIZED
+        with client.websocket_connect("/ws") as ws:  # the old token no longer works
+            ws.send_json({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": TOKEN}})
+            assert ws.receive_json()["error"]["code"] == s.AUTH_REQUIRED
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"token": new}})
+            assert ws.receive_json()["result"]["protocolVersion"] == 1

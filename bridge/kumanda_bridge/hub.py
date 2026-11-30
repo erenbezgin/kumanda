@@ -67,6 +67,16 @@ class Hub:
     def remove(self, connection: Connection) -> None:
         self._connections.discard(connection)
 
+    async def close_all(self, code: int, reason: str) -> int:
+        """Disconnect every client (e.g. after the token changed); returns how many."""
+        connections = list(self._connections)
+        self._connections.clear()
+        for connection in connections:
+            connection.stop()
+            with suppress(Exception):
+                await connection.websocket.close(code=code, reason=reason)
+        return len(connections)
+
     def broadcast(self, message: dict[str, Any]) -> None:
         for connection in list(self._connections):
             connection.send(message)
