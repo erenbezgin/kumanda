@@ -83,6 +83,14 @@ final _keyValueSecretRe = RegExp(
   r"']+)",
   caseSensitive: false,
 );
+final _cliFlagSecretRe = RegExp(
+  r'(--(?:token|api[-_]?key|secret|password|passwd|auth|bearer|access[-_]?token))\s+(?:"[^"]*"|'
+  "'"
+  r"[^']*'|[^\s;"
+  '"'
+  r"']+)",
+  caseSensitive: false,
+);
 final _knownPrefixSecretRe = RegExp(
   r'\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pou]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]+|tskey-[A-Za-z0-9-]+|npm_[A-Za-z0-9]{16,})\b',
 );
@@ -98,6 +106,7 @@ String sanitizeNotificationText(String raw, {int maxLength = maxNotificationBody
   text = text.replaceAllMapped(_urlFragmentOrQuerySecretRe, (m) => '${m.group(1)}${S.notifRedacted}');
   text = text.replaceAllMapped(_bearerRe, (m) => '${m.group(1)} ${S.notifRedacted}');
   text = text.replaceAllMapped(_keyValueSecretRe, (m) => '${m.group(1)}${m.group(2)}${S.notifRedacted}');
+  text = text.replaceAllMapped(_cliFlagSecretRe, (m) => '${m.group(1)} ${S.notifRedacted}');
   text = text.replaceAll(_knownPrefixSecretRe, S.notifRedacted);
   text = text.replaceAllMapped(_opaqueLongTokenRe, (m) {
     final token = m.group(0)!;

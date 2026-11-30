@@ -76,12 +76,18 @@ void main() {
     }
   });
 
-  test('commands redact env vars, bearer headers, known keys, URL creds and opaque tokens', () {
+  test('commands redact env vars, CLI flags, bearer headers, known keys, URL creds and opaque tokens', () {
     final cases = [
       ('API_KEY=my-secret-123 npm test', 'Bash: API_KEY=${S.notifRedacted} npm test'),
+      ('TOKEN=my-short-tok python run.py', 'Bash: TOKEN=${S.notifRedacted} python run.py'),
+      ('gh auth login --token my-secret-tok', 'Bash: gh auth login --token ${S.notifRedacted}'),
+      ('cli --api-key "super-secret-val" run', 'Bash: cli --api-key ${S.notifRedacted} run'),
       ('curl -H "Authorization: Bearer abc123def456" https://x.dev', 'Bash: curl -H "Authorization: Bearer ${S.notifRedacted}" https://x.dev'),
+      ('curl -H "Authorization: Basic dXNlcjpwYXNz" https://x.dev', 'Bash: curl -H "Authorization: Basic ${S.notifRedacted}" https://x.dev'),
       ('echo sk-ant-api03-abcdef1234567890xyz', 'Bash: echo ${S.notifRedacted}'),
+      ('echo AIzaSyA1234567890abcdefghijklmno', 'Bash: echo ${S.notifRedacted}'),
       ('curl https://user:pass123@example.com/api?token=secret99', 'Bash: curl https://${S.notifRedacted}@example.com/api?token=${S.notifRedacted}'),
+      ('psql postgres://admin:s3cr3t@db.local/app', 'Bash: psql postgres://${S.notifRedacted}@db.local/app'),
       ('open https://pc.ts.net/#token=testtoken0123456789abcdefghijklmnop', 'Bash: open https://pc.ts.net/#token=${S.notifRedacted}'),
       ('cat .env && ls', 'Bash: cat ${S.notifSecretFile} && ls'),
       ('cmd --auth a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8', 'Bash: cmd --auth ${S.notifRedacted}'),
