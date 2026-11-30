@@ -1,0 +1,250 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kumanda/l10n/strings.dart';
+import 'package:kumanda/notifications/notification_controller.dart';
+import 'package:kumanda/protocol/bridge_client.dart';
+import 'package:kumanda/protocol/json.dart';
+import 'package:kumanda/protocol/models.dart';
+import 'package:kumanda/state/bridge_store.dart';
+import 'package:kumanda/state/notification_settings.dart';
+import 'package:kumanda/state/pairing_storage.dart';
+import 'package:kumanda/state/providers.dart';
+
+import '../support/fake_bridge.dart';
+import '../support/fake_notification_platform.dart';
+
+Json _session(String id, String state, {String agent = 'claude', String cwd = r'C:\projeler\kumanda'}) => {
+  'sessionId': id,
+  'agent': agent,
+  'cwd': cwd,
+  'state': state,
+  'createdAt': '2026-11-30T15:00:00.000Z',
+};
+
+Json _update(int seq, String sessionId, Json update) => {
+  'jsonrpc': '2.0',
+  'method': 'session/update',
+  'params': {'sessionId': sessionId, 'seq': seq, 'ts': '2026-11-30T15:05:00.000Z', 'update': update},
+};
+
+void main() {
+  late FakeBridge bridge;
+  late FakeNotificationPlatform platform;
+  late MemoryPairingStorage pairingStorage;
+  late MemoryNotificationSettingsStorage settingsStorage;
+  late ProviderContainer container;
+
+  NotificationController controller() => container.read(notificationControllerProvider);
+
+  setUp(() async {
+    bridge = FakeBridge();
+    platform = FakeNotificationPlatform();
+    pairingStorage = MemoryPairingStorage(pairing);
+    settingsStorage = MemoryNotificationSettingsStorage();
+    container = ProviderContainer(
+      overrides: [
+        bridgeClientProvider.overrideWithValue(BridgeClient(connector: bridge.connect, backoff: const [Duration.zero])),
+        pairingStorageProvider.overrideWithValue(pairingStorage),
+        notificationSettingsStorageProvider.overrideWithValue(settingsStorage),
+        notificationPlatformProvider.overrideWithValue(platform),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(notificationControllerProvider);
+    await settle();
+  });
+
+  Future<FakeSocket> welcomed({List<Json> sessions = const [], int latestSeq = 0, int replay = 0, int pending = 0}) async {
+    final socket = bridge.sockets.last;
+    socket.welcome(sessions: sessions, latestSeq: latestSeq, replay: replay, pending: pending);
+    await settle();
+    return socket;
+  }
+
+  test('foreground service tracks connection drops and reconnects', () async {
+    // Initially connecting: "Bağlantı yok".
+    expect(platform.serviceUpdates.last.title, S.notifServiceDisconnected);
+
+    final socket = await welcomed(sessions: [_session('s1', 'idle')]);
+    expect(platform.serviceUpdates.last.title, S.notifServiceConnected);
+    expect(platform.serviceUpdates.last.body, '127.0.0.1:8765');
+    expect(platform.serviceUpdates.last.stopLabel, S.notifStop);
+
+    // Drop the socket: service shows "Bağlantı yok", then reconnects and shows "Kumanda bağlı".
+    socket.drop();
+    await settle();
+    expect(
+      platform.serviceUpdates.any((u) => u.title == S.notifServiceDisconnected),
+      isTrue,
+    );
+    expect(bridge.sockets, hasLength(2));
+    bridge.sockets.last.welcome(sessions: [_session('s1', 'idle')]);
+    await settle();
+    expect(platform.serviceUpdates.last.title, S.notifServiceConnected);
+  });
+
+  test('approval notifications are deduplicated, redacted, and cancelled on resolve or sync', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'running')]);
+    controller().setForeground(false);
+
+    socket.push({
+      'jsonrpc': '2.0',
+      'id': 'perm_1',
+      'method': 'session/request_permission',
+      'params': {
+        'sessionId': 's1',
+        'permissionId': 'perm_1',
+        'toolCall': {
+          'toolCallId': 'tc_1',
+          'toolName': 'Write',
+          'title': 'Write .env',
+          'kind': 'edit',
+          'rawInput': {'file_path': r'C:\projeler\kumanda\.env', 'content': 'SECRET=123'},
+        },
+        'options': [
+          {'optionId': 'allow', 'name': 'Allow', 'kind': 'allow_once'},
+        ],
+      },
+    });
+    await settle();
+
+    expect(platform.shownApprovals, hasLength(1));
+    final shown = platform.shownApprovals.single;
+    expect(shown.title, 'claude · kumanda');
+    expect(shown.body, 'Write · ${S.notifSecretFile}');
+    expect(shown.body, isNot(contains('SECRET=123')));
+
+    // Resend after reconnect with the same permissionId: must not notify twice.
+    socket.drop();
+    await settle();
+    final reconnected = bridge.sockets.last;
+    reconnected.welcome(sessions: [_session('s1', 'running')], pending: 1);
+    reconnected.askPermission('perm_1', sessionId: 's1');
+    await settle();
+    expect(platform.shownApprovals, hasLength(1));
+
+    // Resolving in bridge cancels the notification.
+    reconnected.push(
+      _update(1, 's1', {
+        'sessionUpdate': 'permission_resolved',
+        'permissionId': 'perm_1',
+        'optionId': 'allow',
+        'decidedBy': 'client',
+      }),
+    );
+    await settle();
+    expect(platform.cancelledApprovals, contains('perm_1'));
+
+    // Stale approval dropped by PendingPermissionsSynced (pending: 0) also cancels notification.
+    reconnected.askPermission('perm_2', sessionId: 's1');
+    await settle();
+    expect(platform.shownApprovals, hasLength(2));
+    reconnected.drop();
+    await settle();
+    bridge.sockets.last.welcome(sessions: [_session('s1', 'running')], latestSeq: 1, pending: 0);
+    await settle();
+    expect(platform.cancelledApprovals, contains('perm_2'));
+  });
+
+  test('notification is suppressed only when viewing that exact session in foreground', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'running'), _session('s2', 'running')]);
+    controller()
+      ..setForeground(true)
+      ..setActiveSession('s1');
+
+    // Same session in foreground: suppressed.
+    socket.askPermission('perm_s1', sessionId: 's1');
+    await settle();
+    expect(platform.shownApprovals, isEmpty);
+
+    // Different session while in foreground: shown.
+    socket.askPermission('perm_s2', sessionId: 's2');
+    await settle();
+    expect(platform.shownApprovals.map((a) => a.permissionId), ['perm_s2']);
+  });
+
+  test('notification Allow and Deny actions answer through BridgeStore', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'running')]);
+    controller().setForeground(false);
+
+    socket.askPermission('perm_allow', sessionId: 's1');
+    socket.askPermission('perm_deny', sessionId: 's1');
+    await settle();
+
+    platform.emitAction('perm_allow', 's1', PermissionDecision.allow);
+    platform.emitAction('perm_deny', 's1', PermissionDecision.deny);
+    await settle();
+
+    final allowReply = socket.sent.firstWhere((m) => m['id'] == 'perm_allow');
+    expect((allowReply['result'] as Json)['outcome'], {'outcome': 'selected', 'optionId': 'allow'});
+
+    final denyReply = socket.sent.firstWhere((m) => m['id'] == 'perm_deny');
+    expect((denyReply['result'] as Json)['outcome'], {'outcome': 'selected', 'optionId': 'deny'});
+    expect(platform.cancelledApprovals, containsAll(['perm_allow', 'perm_deny']));
+  });
+
+  test('turn end and agent error notify only for live events when enabled', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'running')], latestSeq: 1, replay: 1);
+    controller().setForeground(false);
+
+    // Replayed turn end (counted against InitializeResult.replay.count) does not notify.
+    socket.push(_update(1, 's1', {'sessionUpdate': 'turn_end', 'status': 'completed', 'isError': false, 'durationMs': 12000}));
+    await settle();
+    expect(platform.shownTurns, isEmpty);
+
+    // Cancelled by user does not notify.
+    socket.push(_update(2, 's1', {'sessionUpdate': 'turn_end', 'status': 'cancelled_by_user', 'isError': false}));
+    await settle();
+    expect(platform.shownTurns, isEmpty);
+
+    // Live completed turn and agent error notify.
+    socket.push(_update(3, 's1', {'sessionUpdate': 'turn_end', 'status': 'completed', 'isError': false, 'durationMs': 4000}));
+    socket.push(_update(4, 's1', {'sessionUpdate': 'agent_error', 'message': 'TOKEN=abc123 failed'}));
+    await settle();
+    expect(platform.shownTurns, hasLength(2));
+    expect(platform.shownTurns[0].body, '${S.notifTurnCompleted} · 4 sn');
+    expect(platform.shownTurns[1].body, '${S.notifAgentError}: TOKEN=${S.notifRedacted} failed');
+
+    // Disable turn notifications: approvals still show, turns do not.
+    await container.read(notificationSettingsProvider.notifier).setTurnNotifications(false);
+    await settle();
+    socket.push(_update(5, 's1', {'sessionUpdate': 'turn_end', 'status': 'error', 'isError': true, 'errorMessage': 'boom'}));
+    socket.askPermission('perm_after_turn_off', sessionId: 's1');
+    await settle();
+    expect(platform.shownTurns, hasLength(2));
+    expect(platform.shownApprovals.last.permissionId, 'perm_after_turn_off');
+  });
+
+  test('stop action disconnects in background and foreground resume restores service', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'idle')]);
+    controller().setForeground(false);
+
+    platform.emitServiceStopped();
+    await settle();
+    expect(socket.closed, isTrue);
+    expect(container.read(bridgeStatusProvider).phase, BridgePhase.idle);
+
+    // Returning to foreground reconnects and restarts the service.
+    controller().setForeground(true);
+    await settle();
+    expect(bridge.sockets, hasLength(2));
+    expect(platform.serviceUpdates.last.title, S.notifServiceDisconnected);
+  });
+
+  test('disabling master switch or forgetting pairing stops service and clears transient notifications', () async {
+    await welcomed();
+    final initialStops = platform.stopCount;
+
+    await container.read(notificationSettingsProvider.notifier).setEnabled(false);
+    await settle();
+    expect(platform.stopCount, greaterThan(initialStops));
+    expect(platform.cancelAllTransientCount, greaterThanOrEqualTo(1));
+
+    await container.read(notificationSettingsProvider.notifier).setEnabled(true);
+    await settle();
+    final afterReenableStops = platform.stopCount;
+    await container.read(pairingProvider.notifier).forget();
+    await settle();
+    expect(platform.stopCount, greaterThan(afterReenableStops));
+  });
+}

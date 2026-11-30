@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../notifications/notification_controller.dart';
+import '../notifications/notification_platform.dart';
 import '../protocol/bridge_client.dart';
 import '../protocol/pairing.dart';
 import 'pairing_storage.dart';
@@ -11,6 +13,18 @@ final bridgeClientProvider = Provider<BridgeClient>((ref) {
   final client = BridgeClient();
   ref.onDispose(client.dispose);
   return client;
+});
+
+final notificationPlatformProvider = Provider<NotificationPlatform>((ref) {
+  final platform = MethodChannelNotificationPlatform();
+  ref.onDispose(platform.dispose);
+  return platform;
+});
+
+final notificationControllerProvider = Provider<NotificationController>((ref) {
+  final controller = NotificationController(ref);
+  ref.onDispose(controller.dispose);
+  return controller;
 });
 
 final pairingStorageProvider = Provider<PairingStorage>((ref) => const SecurePairingStorage());
