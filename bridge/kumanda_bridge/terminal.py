@@ -333,8 +333,10 @@ class TerminalManager:
         terminate: Callable[[int], None] = _terminate,
         elevated: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_closed: Callable[[str, int | None], None] | None = None,  # (reason, exit code) per tab
     ):
         self.auth = auth
+        self._on_closed = on_closed
         self.shell = shell
         self.max_tabs = max_tabs
         self._enabled = enabled
@@ -352,6 +354,10 @@ class TerminalManager:
         self._tabs: dict[str, _Tab] = {}
         self._closing: set[asyncio.Task[None]] = set()
         self._shut_down = False
+
+    @property
+    def tab_count(self) -> int:
+        return len(self._tabs)
 
     # ------------------------------------------------------------ connections
 
@@ -618,6 +624,8 @@ class TerminalManager:
         for conn_id in tab.notify:
             self._send_exited(tab, conn_id, tab.close_reason or "client")
         log.info("%s closed (%s, exit code %s)", tab.id, tab.close_reason, tab.exit_code)
+        if self._on_closed is not None and not tab.exited:  # a shell that exited was reported then
+            self._on_closed(tab.close_reason or "client", tab.exit_code)
 
     @staticmethod
     def _drop_pty(tab: _Tab) -> None:
@@ -638,6 +646,8 @@ class TerminalManager:
         tab.kill_tree()
         self._drop_pty(tab)
         log.info("%s exited (exit code %s)", tab.id, exit_code)
+        if self._on_closed is not None:
+            self._on_closed("exited", exit_code)
         # Exited tabs stay listed, with their output, but only so many of them.
         finished = [t for t in self._tabs.values() if t.exited and t.close_reason is None]
         for old in finished[: max(len(finished) - self.max_tabs, 0)]:
