@@ -8,7 +8,7 @@ Başlangıç (`main` + `feat/notifications`): köprü 449 test, uygulama 163 tes
 | B. Masaüstü uygulaması | Yapılıyor |
 | C. Dosyalar | Güvenlik tasarımı yazılıyor |
 | D. Terminal | Güvenlik tasarımı yazılıyor |
-| E. Farklı özellikler | Fikir turu bitti, çürütme turu sürüyor |
+| E. Farklı özellikler | Seçildi: Kanıtlı Bitti, Dinamik ada bağlantısı (FIKIRLER.md). Kod A ve B bitince |
 
 ## A. Bulunan nedenler
 
