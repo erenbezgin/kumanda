@@ -363,4 +363,25 @@ void main() {
     expect(client.status.error, 'unauthorized');
     expect(client.status.failures.single.kind, FailureKind.authRejected);
   });
+
+  test('a real refused upgrade is recognised by its HTTP status', () async {
+    for (final (status, cause) in [
+      (403, DiagnosisCause.accountRefused),
+      (502, DiagnosisCause.bridgeNotRunning),
+    ]) {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) => (request.response..statusCode = status).close());
+      final address = BridgeAddress(host: '127.0.0.1', port: server.port);
+      Object? error;
+      try {
+        await connectIoSocket(address.webSocketUri);
+      } catch (e) {
+        error = e;
+      }
+      await server.close(force: true);
+      final failure = AddressFailure.fromError(address, error!);
+      expect(failure.httpStatus, status);
+      expect(classifyFailures([failure]).cause, cause);
+    }
+  });
 }

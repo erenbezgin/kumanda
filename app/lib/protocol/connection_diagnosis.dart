@@ -80,10 +80,11 @@ class AddressFailure {
           closeCode: closeCode,
           message: _socketDetail(error),
         ),
-        WebSocketException(:final message) => AddressFailure(
+        // dart:io keeps the status in its own field, not in [message].
+        WebSocketException(:final message, :final httpStatusCode) => AddressFailure(
           address: address,
           kind: FailureKind.webSocket,
-          httpStatus: parseHttpStatus(message),
+          httpStatus: httpStatusCode ?? parseHttpStatus(message),
           closeCode: closeCode,
           message: message,
         ),
