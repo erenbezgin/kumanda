@@ -4,10 +4,10 @@ Başlangıç (`main` + `feat/notifications`): köprü 449 test, uygulama 163 tes
 
 | İş | Durum |
 |---|---|
-| A. Bağlantı | Neden bulundu, köprü yeniden çalışıyor. Kalıcı düzeltme, `doctor` ve telefondaki tanı ekranı yapılıyor |
-| B. Masaüstü uygulaması | Yapılıyor |
-| C. Dosyalar | Güvenlik tasarımı yazılıyor |
-| D. Terminal | Güvenlik tasarımı yazılıyor |
+| A. Bağlantı | **Bitti (emülatörde).** Köprü durup açılınca uygulama 4-7 saniyede kendiliğinden bağlandı, uçak modundan sonra 11 saniyede. Dört arıza doğru gösterildi: bilgisayara ulaşılamıyor, telefonda ağ yok, köprü çalışmıyor (502), hesaba izin yok (403). Gerçek telefonda denenmedi |
+| B. Masaüstü uygulaması | Kurulum dosyası temiz klasöre kuruldu, köprü terminalsiz çalıştı. Son eklenenlerle (terminal dosyaları, tepsideki iki izin) yeni sürüm yeniden denenecek |
+| C. Dosyalar | Köprüde okuma tarafı ve telefon ekranları hazır, testleri geçiyor. Yazma tarafı ve sunucuya bağlama yapılıyor. Güvenlik denetimi bekliyor |
+| D. Terminal | Köprüde sekmeler ve kilit hazır, gerçek PowerShell ile testleri geçiyor. Sunucuya bağlama ve telefon ekranı yapılıyor. Güvenlik denetimi bekliyor |
 | E. Farklı özellikler | Seçildi: Kanıtlı Bitti, Dinamik ada bağlantısı (FIKIRLER.md). Kod A ve B bitince |
 
 ## A. Bulunan nedenler
