@@ -9,9 +9,9 @@
 library;
 
 import 'dart:async';
-import 'dart:io' show HttpException, SocketException, WebSocketException;
 import 'dart:math' as math;
 
+import 'connection_diagnosis.dart';
 import 'git_models.dart';
 import 'json.dart';
 import 'jsonrpc.dart';
@@ -36,7 +36,14 @@ enum BridgePhase {
 }
 
 class BridgeStatus {
-  const BridgeStatus(this.phase, {this.attempt = 0, this.retryAt, this.error, this.address});
+  const BridgeStatus(
+    this.phase, {
+    this.attempt = 0,
+    this.retryAt,
+    this.error,
+    this.address,
+    this.failures = const [],
+  });
 
   static const idle = BridgeStatus(BridgePhase.idle);
 
@@ -49,11 +56,22 @@ class BridgeStatus {
   /// Technical detail of the last failure, for display.
   final String? error;
 
+  /// Structured failure per address from the most recent failed attempt.
+  final List<AddressFailure> failures;
+
   /// The address in use while connected.
   final BridgeAddress? address;
 
   bool get isConnected => phase == BridgePhase.connected;
 }
+
+/// Classifies [status] into a user-facing diagnosis across the connection chain.
+ConnectionDiagnosis diagnoseConnection(BridgeStatus status, {Pairing? pairing}) => classifyFailures(
+  status.failures,
+  isConnected: status.isConnected,
+  connectedAddress: status.address ?? (status.isConnected ? pairing?.primary : null),
+  authFailed: status.phase == BridgePhase.authFailed,
+);
 
 sealed class BridgeEvent {
   const BridgeEvent();
@@ -115,7 +133,10 @@ class _Connection {
   Object? initId;
   bool ready = false;
   bool authRejected = false;
+  bool handshakeTimedOut = false;
   bool restart = false;
+  Object? streamError;
+  String? initErrorMessage;
   int replayLeft = 0;
   int resendLeft = 0;
   final Set<String> resent = {};
@@ -157,9 +178,11 @@ class BridgeClient {
   int _generation = 0;
   bool _running = false;
   bool _disposed = false;
+  bool _retryRequested = false;
   Completer<void>? _wake;
   _Connection? _current;
   String? _lastError;
+  List<AddressFailure> _lastFailures = const [];
   int _nextId = 1;
 
   /// Everything the bridge sends, in order. Listen before [connect].
@@ -182,11 +205,16 @@ class BridgeClient {
       retryNow();
       return;
     }
-    if (pairing != _pairing) _lastSeq = null; // another bridge: its seq numbers mean nothing here
+    if (pairing != _pairing) {
+      _lastSeq = null; // another bridge: its seq numbers mean nothing here
+      _lastError = null;
+      _lastFailures = const [];
+    }
     _pairing = pairing;
     final generation = ++_generation;
     _running = true;
-    retryNow();
+    _retryRequested = false;
+    _wakeSleep();
     unawaited(_closeCurrent());
     unawaited(_run(generation));
   }
@@ -194,15 +222,28 @@ class BridgeClient {
   Future<void> disconnect() async {
     _pairing = null;
     _lastSeq = null;
+    _lastError = null;
+    _lastFailures = const [];
     _generation++;
     _running = false;
-    retryNow();
+    _retryRequested = false;
+    _wakeSleep();
     await _closeCurrent();
     _setStatus(BridgeStatus.idle);
   }
 
   /// Skips the backoff wait, e.g. when the app comes back to the foreground.
   void retryNow() {
+    final wake = _wake;
+    if (wake != null && !wake.isCompleted) {
+      wake.complete();
+    } else if (_running && !_disposed && _current?.ready != true) {
+      // An attempt is currently in flight; if it fails, retry once without waiting.
+      _retryRequested = true;
+    }
+  }
+
+  void _wakeSleep() {
     final wake = _wake;
     if (wake != null && !wake.isCompleted) wake.complete();
   }
@@ -220,12 +261,14 @@ class BridgeClient {
     var attempt = 0;
     try {
       while (_isCurrent(generation)) {
-        _setStatus(BridgeStatus(BridgePhase.connecting, attempt: attempt, error: _lastError));
+        _setStatus(
+          BridgeStatus(BridgePhase.connecting, attempt: attempt, error: _lastError, failures: _lastFailures),
+        );
         final outcome = await _connectOnce(_pairing!, generation);
         if (!_isCurrent(generation)) return;
         switch (outcome) {
           case _Outcome.authFailed:
-            _setStatus(BridgeStatus(BridgePhase.authFailed, error: _lastError));
+            _setStatus(BridgeStatus(BridgePhase.authFailed, error: _lastError, failures: _lastFailures));
             return;
           case _Outcome.restart:
             attempt = 0;
@@ -235,12 +278,20 @@ class BridgeClient {
           case _Outcome.failed:
             break;
         }
-        final delay = _backoff[math.min(attempt, _backoff.length - 1)];
-        attempt++;
+        final retryImmediately = _retryRequested;
+        _retryRequested = false;
+        final delay = retryImmediately ? Duration.zero : _backoff[math.min(attempt, _backoff.length - 1)];
+        if (!retryImmediately) attempt++;
         _setStatus(
-          BridgeStatus(BridgePhase.waiting, attempt: attempt, retryAt: _now().add(delay), error: _lastError),
+          BridgeStatus(
+            BridgePhase.waiting,
+            attempt: attempt,
+            retryAt: _now().add(delay),
+            error: _lastError,
+            failures: _lastFailures,
+          ),
         );
-        await _sleep(delay);
+        if (!retryImmediately) await _sleep(delay);
       }
     } finally {
       if (generation == _generation) _running = false;
@@ -250,16 +301,21 @@ class BridgeClient {
   /// Opens a socket to the first of the pairing's addresses that answers, in
   /// their order (Tailscale first, then local). Null when none did.
   Future<(BridgeSocket, BridgeAddress)?> _open(Pairing pairing, int generation) async {
-    final failures = <String>[];
+    final errors = <String>[];
+    final failures = <AddressFailure>[];
     for (final address in pairing.addresses) {
       if (!_isCurrent(generation)) return null;
       try {
         return (await _connector(address.webSocketUri), address);
       } catch (e) {
-        failures.add(pairing.addresses.length == 1 ? _describe(e) : '${address.label}: ${_describe(e)}');
+        final failure = AddressFailure.fromError(address, e);
+        failures.add(failure);
+        final detail = describeConnectionError(e);
+        errors.add(pairing.addresses.length == 1 ? detail : '${address.label}: $detail');
       }
     }
-    _lastError = failures.join(' · ');
+    _lastError = errors.join(' · ');
+    _lastFailures = List.unmodifiable(failures);
     return null;
   }
 
@@ -268,15 +324,21 @@ class BridgeClient {
     if (opened == null) return _Outcome.failed;
     final (socket, address) = opened;
     if (!_isCurrent(generation)) {
-      unawaited(socket.close());
+      unawaited(_safeClose(socket));
       return _Outcome.failed;
     }
+    // Opening succeeded; any earlier address failure belongs to a previous attempt.
+    _lastError = null;
+    _lastFailures = const [];
     final conn = _Connection(socket, generation, address);
     _current = conn;
     final done = Completer<void>();
     final subscription = socket.messages.listen(
       (text) => _handleFrame(conn, text),
-      onError: (Object e) => _lastError = _describe(e),
+      onError: (Object e) {
+        conn.streamError = e;
+        _lastError = describeConnectionError(e);
+      },
       onDone: () {
         if (!done.isCompleted) done.complete();
       },
@@ -291,11 +353,16 @@ class BridgeClient {
         'clientInfo': {'name': clientName, 'version': clientVersion},
       }),
     );
-    if (!sent) unawaited(socket.close());
+    if (!sent) {
+      unawaited(_safeClose(socket));
+      if (!done.isCompleted) done.complete();
+    }
     final handshakeTimer = Timer(handshakeTimeout, () {
       if (!conn.ready) {
+        conn.handshakeTimedOut = true;
         _lastError = 'initialize timed out';
-        unawaited(socket.close());
+        unawaited(_safeClose(socket));
+        if (!done.isCompleted) done.complete();
       }
     });
     await done.future;
@@ -307,22 +374,71 @@ class BridgeClient {
     }
     conn.pending.clear();
 
-    if (conn.authRejected || socket.closeCode == BridgeCloseCode.unauthorized) {
+    final closeCode = socket.closeCode;
+    if (conn.authRejected || closeCode == BridgeCloseCode.unauthorized) {
       _lastError ??= 'unauthorized';
+      _lastFailures = List.unmodifiable([
+        AddressFailure(
+          address: address,
+          kind: FailureKind.authRejected,
+          closeCode: closeCode,
+          message: conn.initErrorMessage ?? _lastError!,
+        ),
+      ]);
       return _Outcome.authFailed;
     }
     if (conn.restart) return _Outcome.restart;
+    if (conn.handshakeTimedOut || closeCode == BridgeCloseCode.initializeTimeout) {
+      _lastError ??= 'initialize timed out';
+      _lastFailures = List.unmodifiable([
+        AddressFailure(
+          address: address,
+          kind: FailureKind.handshakeTimeout,
+          closeCode: closeCode,
+          message: _lastError!,
+        ),
+      ]);
+      return _Outcome.failed;
+    }
+    final streamError = conn.streamError;
     if (conn.ready) {
-      _lastError = 'connection closed (${socket.closeCode ?? 'no code'})';
+      _lastError = 'connection closed (${closeCode ?? 'no code'})';
+      _lastFailures = List.unmodifiable([
+        streamError != null
+            ? AddressFailure.fromError(address, streamError, closeCode: closeCode)
+            : AddressFailure(
+                address: address,
+                kind: FailureKind.closed,
+                closeCode: closeCode,
+                message: _lastError!,
+              ),
+      ]);
       return _Outcome.lost;
     }
+    _lastError ??= 'connection closed (${closeCode ?? 'no code'})';
+    _lastFailures = List.unmodifiable([
+      streamError != null
+          ? AddressFailure.fromError(address, streamError, closeCode: closeCode)
+          : AddressFailure(
+              address: address,
+              kind: FailureKind.closed,
+              closeCode: closeCode,
+              message: conn.initErrorMessage ?? _lastError!,
+            ),
+    ]);
     return _Outcome.failed;
   }
 
   Future<void> _closeCurrent() async {
     final conn = _current;
     _current = null;
-    if (conn != null) await conn.socket.close();
+    if (conn != null) await _safeClose(conn.socket);
+  }
+
+  Future<void> _safeClose(BridgeSocket socket) async {
+    try {
+      await socket.close();
+    } catch (_) {}
   }
 
   Future<void> _sleep(Duration delay) async {
@@ -350,18 +466,10 @@ class BridgeClient {
       conn.socket.send(text);
       return true;
     } catch (e) {
-      _lastError = _describe(e);
+      _lastError = describeConnectionError(e);
       return false;
     }
   }
-
-  static String _describe(Object error) => switch (error) {
-    TimeoutException() => 'timed out',
-    SocketException(:final osError, :final message) => osError?.message ?? message,
-    WebSocketException(:final message) => message,
-    HttpException(:final message) => message,
-    _ => '$error',
-  };
 
   // ----------------------------------------------------------- incoming
 
@@ -392,15 +500,17 @@ class BridgeClient {
       final error = response.error;
       if (error != null) {
         conn.authRejected = error.code == RpcErrorCode.authRequired;
+        conn.initErrorMessage = error.message;
         _lastError = error.message;
-        unawaited(conn.socket.close());
+        unawaited(_safeClose(conn.socket));
         return;
       }
       try {
         _onInitialized(conn, InitializeResult.fromJson(asJson(response.result, 'result')));
       } on FormatException catch (e) {
-        _lastError = 'unreadable initialize result: ${e.message}';
-        unawaited(conn.socket.close());
+        conn.initErrorMessage = 'unreadable initialize result: ${e.message}';
+        _lastError = conn.initErrorMessage;
+        unawaited(_safeClose(conn.socket));
       }
       return;
     }
@@ -428,6 +538,8 @@ class BridgeClient {
     conn.replayLeft = result.replayCount;
     conn.resendLeft = result.pendingPermissions;
     _lastError = null;
+    _lastFailures = const [];
+    _retryRequested = false;
     _setStatus(BridgeStatus(BridgePhase.connected, address: conn.address));
     _emit(BridgeConnected(result));
     if (conn.resendLeft == 0) _emit(const PendingPermissionsSynced({}));

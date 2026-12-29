@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumanda/protocol/bridge_client.dart';
 import 'package:kumanda/protocol/jsonrpc.dart';
 import 'package:kumanda/protocol/models.dart';
+import 'package:kumanda/protocol/transport.dart';
 
 import '../support/fake_bridge.dart';
 
@@ -300,6 +303,102 @@ void main() {
       await settle();
       expect(client.status.phase, BridgePhase.authFailed);
       expect(bridge.attempts, hasLength(1));
+    });
+  });
+
+  group('reconnect resilience', () {
+    test('stop/start keeps retrying forever with backoff capped at 30 s and resets after reconnect', () async {
+      var clock = DateTime.utc(2026, 12, 29, 20, 0);
+      client = BridgeClient(connector: bridge.connect, now: () => clock);
+      final recorded = <BridgeStatus>[];
+      client.statusChanges.listen(recorded.add);
+
+      client.connect(pairing);
+      await settle();
+      final first = bridge.sockets.last
+        ..welcome(latestSeq: 9)
+        ..update(9);
+      await settle();
+      expect(client.status.phase, BridgePhase.connected);
+
+      // Stop the bridge and fail 10 times using the real defaultBackoff.
+      bridge.refuse = true;
+      first.drop();
+      await settle();
+
+      final waits = <Duration>[];
+      for (var i = 0; i < 10; i++) {
+        expect(client.status.phase, BridgePhase.waiting);
+        final wait = client.status.retryAt!.difference(clock);
+        waits.add(wait);
+        clock = client.status.retryAt!;
+        if (i < 9) {
+          client.retryNow();
+          await settle();
+        }
+      }
+      expect(waits, const [
+        Duration(seconds: 1),
+        Duration(seconds: 2),
+        Duration(seconds: 5),
+        Duration(seconds: 10),
+        Duration(seconds: 20),
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+      ]);
+
+      // Start the bridge again and resume (foreground retryNow wakes sleep immediately).
+      bridge.refuse = false;
+      client.retryNow();
+      await settle();
+      final restarted = bridge.sockets.last;
+      expect(restarted.initialize['params'], containsPair('lastSeq', 9));
+      restarted.welcome(latestSeq: 9);
+      await settle();
+      expect(client.status.phase, BridgePhase.connected);
+
+      // Dropping again starts backoff from 1 s.
+      bridge.refuse = true;
+      restarted.drop();
+      await settle();
+      expect(client.status.phase, BridgePhase.waiting);
+      expect(client.status.retryAt!.difference(clock), const Duration(seconds: 1));
+      expect(recorded.any((s) => s.phase == BridgePhase.waiting), isTrue);
+    });
+
+    test('retryNow called while a connect attempt is in flight triggers an immediate retry when it fails', () async {
+      final gate = Completer<void>();
+      var calls = 0;
+      Future<BridgeSocket> gatedConnect(Uri uri) async {
+        calls++;
+        if (calls == 1) {
+          await gate.future;
+          throw StateError('first attempt stalled and failed');
+        }
+        return FakeSocket();
+      }
+
+      var clock = DateTime.utc(2026, 12, 29, 20, 0);
+      client = BridgeClient(
+        connector: gatedConnect,
+        backoff: const [Duration(hours: 1)],
+        now: () => clock,
+      );
+      client.connect(pairing);
+      await settle();
+      expect(client.status.phase, BridgePhase.connecting);
+      expect(calls, 1);
+
+      // App resumes while the first attempt is still in flight.
+      client.retryNow();
+      gate.complete();
+      await settle();
+
+      expect(calls, 2);
+      expect(client.status.phase, BridgePhase.connecting);
     });
   });
 }
