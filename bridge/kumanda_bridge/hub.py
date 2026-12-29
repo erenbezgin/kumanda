@@ -14,6 +14,15 @@ log = logging.getLogger(__name__)
 CLOSE_TOO_SLOW = 1013  # "try again later"
 
 
+def _encode(message: dict[str, Any]) -> str:
+    text = json.dumps(message, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # half a surrogate pair, e.g. in an NTFS file name: escape it
+        return json.dumps(message)
+    return text
+
+
 class Connection:
     """One client. Messages are queued so a slow phone never blocks the agent."""
 
@@ -47,7 +56,7 @@ class Connection:
                 message = await self.queue.get()
                 if message is None:
                     break
-                await self.websocket.send_text(json.dumps(message, ensure_ascii=False))
+                await self.websocket.send_text(_encode(message))
         except Exception as e:  # the socket went away under us
             log.debug("connection %s sender stopped: %s", self.id, e)
         finally:
