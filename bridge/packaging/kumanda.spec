@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 PACKAGING_DIR = Path(SPECPATH).resolve()
 BRIDGE_DIR = PACKAGING_DIR.parent
@@ -14,6 +14,9 @@ datas = [
     (str(BRIDGE_DIR / "kumanda_bridge" / "static"), "kumanda_bridge/static"),
 ]
 datas += collect_data_files("claude_agent_sdk")
+# The terminal: conpty.dll and OpenConsole.exe next to the winpty module.
+datas += collect_data_files("winpty", include_py_files=False)
+binaries = collect_dynamic_libs("winpty")
 
 hiddenimports = [
     "pystray._win32",
@@ -25,6 +28,7 @@ hiddenimports = [
     "tkinter.filedialog",
     "tkinter.messagebox",
     "winreg",
+    "winpty",
     *collect_submodules("kumanda_bridge"),
     *collect_submodules("kumanda_desktop"),
     *collect_submodules("uvicorn.logging"),
@@ -38,7 +42,7 @@ hiddenimports = [
 a = Analysis(
     [str(PACKAGING_DIR / "run_kumanda.py")],
     pathex=[str(BRIDGE_DIR)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
