@@ -8,8 +8,9 @@ Safety:
 - git runs from an argument list, never through a shell; user input only
   reaches it as a validated commit hash or a ``:(literal)`` pathspec after
   ``--``;
-- nothing that can run repository-configured programs: no external diff, no
-  textconv, no fsmonitor, no pager; no optional locks, no credential prompts;
+- no external diff, textconv, fsmonitor or pager, no optional locks, no credential
+  prompts; a clean filter in the repository's own git config can still run, as it
+  does for any git command on the PC;
 - the file policy of the file API applies per file (secret names on the file or a
   parent folder, final path, hard links): a refused file is listed by name, but
   its content is never read or sent (``blocked: <reason>``); untracked names that
@@ -54,6 +55,8 @@ _SAFE_CONFIG = (
     "-c", "core.pager=cat",
     "-c", "color.ui=never",
     "-c", "diff.external=",
+    "-c", "diff.mnemonicPrefix=false",
+    "-c", "diff.noprefix=false",
 )
 _COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
 CREATE_NO_WINDOW = 0x08000000
@@ -528,6 +531,9 @@ def _hide_refused(
                 break
             if on_disk:
                 reason = _blocked(root, path, ctx)
+                if (not reason and path == entry["path"] and entry["status"] != "deleted"
+                        and not os.path.lexists(_full(root, path))):
+                    reason = filepolicy.BLOCKED_OUTSIDE  # content from a file we could not judge
             else:  # history: the content comes from git's objects, only the name is judged
                 try:
                     filepolicy.judge(_full(root, path), ctx.resolved_roots, ctx.protected)
@@ -571,7 +577,8 @@ def diff(git: str, root: str, *, commit: object = None, file: object = None,
     ctx = ctx or FileContext(roots=(root,))
     relative = check_file(root, file)
     pathspec = [f":(literal){relative}"] if relative else []
-    common = ["--patch", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
+    common = ["--patch", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+              "--src-prefix=a/", "--dst-prefix=b/"]  # parse_patch reads these two
     result: dict[str, Any] = {"root": root, "commit": None}
     if commit is not None:
         sha = check_commit(commit)
