@@ -502,7 +502,8 @@ def _schedule_deferred_cleanup(locked_files: list[Path], manifest_path: Path, di
     fd, script_path = tempfile.mkstemp(prefix="kumanda-cleanup-", suffix=".ps1")
     with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
         f.write(script)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    # Not together with DETACHED_PROCESS: PowerShell then exits with 0 without running the script.
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         subprocess.Popen(
             [

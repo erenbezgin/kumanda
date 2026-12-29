@@ -1,6 +1,8 @@
 """Tests for the stdlib-only per-user installer, manifest safety, and uninstaller."""
 
 import json
+import os
+import time
 import zipfile
 from pathlib import Path
 
@@ -211,3 +213,27 @@ def test_cli_pack_install_silent_and_uninstall(tmp_path, monkeypatch):
     ]) == 0
     assert not target.exists()
     assert (data_dir / "keep.txt").is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="PowerShell cleanup")
+def test_deferred_cleanup_really_deletes_the_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer.tempfile, "tempdir", str(tmp_path))
+    app = tmp_path / "app"
+    app.mkdir()
+    locked, manifest, foreign = app / "kumanda.exe", app / "install-manifest.json", app / "benim.txt"
+    for path in (locked, manifest):
+        path.write_text("x")
+    assert installer._schedule_deferred_cleanup([locked], manifest, [app])
+    deadline = time.monotonic() + 30
+    while app.exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert not app.exists()
+
+    app.mkdir()
+    for path in (locked, manifest, foreign):
+        path.write_text("x")
+    assert installer._schedule_deferred_cleanup([locked], manifest, [app])
+    deadline = time.monotonic() + 30
+    while (locked.exists() or manifest.exists()) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert [p.name for p in app.iterdir()] == ["benim.txt"]
