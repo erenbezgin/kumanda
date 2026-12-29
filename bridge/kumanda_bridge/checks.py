@@ -156,7 +156,7 @@ def load(data_dir: Path) -> dict[str, Check]:
             return {}
         raw = path.read_bytes().decode("utf-8")
         data = json.loads(raw)
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):  # "[[[[…" recurses
         return {}
     if not isinstance(data, dict):
         return {}

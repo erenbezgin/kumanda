@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from kumanda_bridge import config, files, filepolicy, gitview, rules, switches, winfs
+from kumanda_bridge import checks, config, files, filepolicy, gitview, rules, switches, winfs
 from kumanda_bridge import server as server_module
 from kumanda_bridge.config import PathNotAllowed
 from kumanda_bridge.filepolicy import BLOCKED_HARD_LINK, BLOCKED_OUTSIDE, Blocked, FileContext
@@ -340,6 +340,28 @@ def test_git_hides_content_outside_the_roots(repo):
 
 
 @pytest.mark.skipif(GIT is None, reason="git is not installed")
+@pytest.mark.parametrize("setting", ["diff.mnemonicPrefix", "diff.noprefix"])
+def test_git_settings_of_the_repository_do_not_hide_the_real_path(repo, setting):
+    app, outside, ctx = repo
+    git(app, "config", setting, "true")
+    os.remove(app / "b.txt")
+    os.link(outside / "new.txt", app / "b.txt")
+    result = gitview.diff(GIT, str(app), ctx=ctx)
+    assert "OUTSIDE" not in str(result)
+    assert {f["path"]: f["blocked"] for f in result["files"]}["b.txt"] == BLOCKED_HARD_LINK
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
+def test_git_refuses_a_patch_whose_file_is_not_there(repo):
+    app, _, ctx = repo
+    entry = {"path": "gone.txt", "oldPath": None, "status": "modified", "patch": "+x", "truncated": False}
+    deleted = {**entry, "status": "deleted"}
+    hidden, shown = gitview._hide_refused(str(app), [entry, deleted], ctx, on_disk=True)
+    assert (hidden["patch"], hidden["blocked"]) == (None, BLOCKED_OUTSIDE)
+    assert (shown["patch"], shown["blocked"]) == ("+x", None)
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
 def test_git_judges_every_parent_folder(repo):
     app, _, ctx = repo
     (app / "credentials").mkdir()
@@ -542,3 +564,18 @@ def test_list_does_no_work_for_entries_it_drops(ws, monkeypatch):
 def test_deeply_nested_switches_file_is_off_not_an_error(tmp_path):
     (tmp_path / "switches.json").write_bytes(b"[" * 4000)
     assert switches.load(tmp_path) == switches.Switches()
+
+
+@pytest.mark.parametrize("spelling", ["{0}::$DATA", "\\\\?\\{0}", "//./{0}"])
+def test_settings_are_refused_through_unusual_paths(tmp_path, spelling):
+    raw = spelling.format(tmp_path / "switches.json")
+    for key in ("file_path", "destination", "uri", "filename"):
+        verdict = rules.refused({"kind": "edit", "rawInput": {key: raw}}, str(tmp_path))
+        assert verdict is not None and verdict.deny
+    other = {"kind": "edit", "rawInput": {"file_path": raw.replace("switches", "my-switches")}}
+    assert rules.refused(other, str(tmp_path)) is None
+
+
+def test_a_damaged_checks_file_reads_as_empty(tmp_path):
+    (tmp_path / checks.CHECKS_FILE_NAME).write_text("[" * 60_000, encoding="utf-8")
+    assert checks.load(tmp_path) == {}
