@@ -689,6 +689,44 @@ def _check_autostart(
     return CheckResult("autostart", OK, title, f"Görev ({task_name}) kurulu ve bu kuruluma işaret ediyor ({wd}).")
 
 
+def read_desktop_autostart() -> str | None:
+    """The tray app's HKCU Run command, or None."""
+    if os.name != "nt":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            value, _ = winreg.QueryValueEx(key, "kumanda-desktop")
+    except OSError:
+        return None
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _check_desktop_autostart(
+    *, python_exe: str, task_name: str, query_task_fn: TaskQuery, read_run: Callable[[], str | None],
+) -> CheckResult:
+    """Installed app: the tray app starts from HKCU Run and nobody types Python commands."""
+    title = "Otomatik başlatma"
+    toggle = "Sistem tepsisindeki kumanda menüsünden \"Windows açılınca başlat\" seçeneğini"
+    command = read_run()
+    if command is None:
+        return CheckResult("autostart", WARN, title, "kumanda, Windows açılınca kendiliğinden başlamıyor.",
+                           f"{toggle} açın.")
+    if normalize_path(python_exe) not in normalize_path(command.strip().strip('"')):
+        return CheckResult("autostart", ERROR, title, "Başlangıç kaydı başka bir kuruluma ait.",
+                           f"{toggle} kapatıp yeniden açın.")
+    try:
+        old_task = query_task_fn(task_name)
+    except AutostartError:
+        old_task = None
+    if old_task is not None and old_task.enabled:
+        return CheckResult("autostart", WARN, title,
+                           f"Eski '{task_name}' görevi de açık; Windows açılınca iki köprü başlamaya çalışır.",
+                           "kumanda uygulaması eski görevi kaldırmayı önerdiğinde Evet deyin.")
+    return CheckResult("autostart", OK, title, "kumanda, Windows açılınca kendiliğinden başlar.")
+
+
 def _check_sleep(*, is_windows: bool, run_powercfg: Runner) -> CheckResult:
     title = "Bilgisayar uyku ayarı"
     if not is_windows:
@@ -747,6 +785,8 @@ def run_doctor(
     query_task_fn: TaskQuery | None = None,
     run_powercfg: Runner = run_command,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    packaged: bool | None = None,
+    read_desktop_run: Callable[[], str | None] = read_desktop_autostart,
 ) -> list[CheckResult]:
     """Run all diagnostic checks in order without modifying anything."""
     cfg_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
@@ -776,15 +816,20 @@ def run_doctor(
 
     results.append(_check_tailscale_serve(ts_cli, config, ts_status_check, ts_https_check))
     results.append(_check_android_peer(ts_status, now=now))
-    results.append(_check_autostart(
-        is_windows=windows,
-        install_dir=install_dir,
-        python_exe=py_exe,
-        task_name=task_name,
-        query_task_fn=task_query,
-        is_file=is_file,
-        is_dir=is_dir,
-    ))
+    if windows and (getattr(sys, "frozen", False) if packaged is None else packaged):
+        results.append(_check_desktop_autostart(
+            python_exe=py_exe, task_name=task_name, query_task_fn=task_query, read_run=read_desktop_run,
+        ))
+    else:
+        results.append(_check_autostart(
+            is_windows=windows,
+            install_dir=install_dir,
+            python_exe=py_exe,
+            task_name=task_name,
+            query_task_fn=task_query,
+            is_file=is_file,
+            is_dir=is_dir,
+        ))
     results.append(_check_sleep(is_windows=windows, run_powercfg=run_powercfg))
     return results
 

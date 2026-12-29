@@ -592,3 +592,21 @@ def test_cli_doctor_text_json_and_exit_codes(monkeypatch, capsys):
     assert "[hata]" in capsys.readouterr().out
     assert cli_mod.main(["doctor", "--json"]) == 1
     assert json.loads(capsys.readouterr().out)[-1]["status"] == "error"
+
+
+def test_installed_app_checks_its_own_startup_entry_without_python_commands(tmp_path):
+    env = FakeEnv(tmp_path)
+    exe = str(env.python_exe.with_name("kumanda.exe"))
+
+    def check(run_value):
+        return _by_id(env.run(packaged=True, python_exe=exe, read_desktop_run=lambda: run_value))["autostart"]
+
+    env.task_xml = None
+    assert check(f'"{exe}"').status == OK
+    missing = check(None)
+    assert missing.status == WARN and "Windows açılınca başlat" in missing.fix
+    assert check(r'"C:\baska\kumanda.exe"').status == ERROR
+    env.task_xml = FakeEnv(tmp_path / "other").task_xml if (tmp_path / "other").mkdir() is None else None
+    both = check(f'"{exe}"')
+    assert both.status == WARN and "iki köprü" in both.detail
+    assert not any("python -m" in c.fix for c in (missing, both))
