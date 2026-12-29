@@ -12,6 +12,12 @@ Start a session, send a prompt, watch the agent work and approve or reject each 
 - **Approve from your phone:** see the command or a colored diff first, then approve, reject with a note, or reject and stop.
 - **Choose how much to approve:** ask for everything, auto-approve edits, or auto-approve all for a limited time.
 - **Review changes:** browse uncommitted changes, commits and diffs. This view is read-only.
+- **Files:** browse, read, search and download files inside `allowed_roots` by default. Editing, creating, uploading and deleting are off until you turn them on at the PC, and deletes go to the Recycle Bin.
+- **Terminal:** open a real PowerShell tab from your phone (Android 11+). It is off until turned on at the PC and paired with its own key, and asks for fingerprint or screen lock again after 10 idle minutes.
+- **Proven-done check:** after a completed turn that changes files or runs commands, the bridge runs your project's own test command and shows the result in the session (with a re-run action in the menu).
+- **Background notifications:** an Android foreground service keeps the connection open and notifies you about approvals, finished turns, agent errors and failed checks.
+- **Desktop app:** a tray icon to start and stop the bridge, show the pairing QR, choose folders and turn the file and terminal switches on or off.
+- **Island programs:** a program on the PC can connect to the bridge to show sessions and answer approvals ([guide, Turkish](bridge/ADA.md)). kumanda does not include one yet.
 - **Connect from anywhere:** use Tailscale over TLS, or a USB cable at your desk.
 - **Open on PC:** open the project in VS Code, Antigravity IDE or Cursor.
 
@@ -77,12 +83,16 @@ For access away from your desk, follow the Tailscale steps in the [bridge guide]
 - Every connection needs a random 256-bit token.
 - Approvals you don't answer are rejected after 10 minutes by default.
 - `allowed_roots` limits where a session starts. It is **not** a sandbox: what an agent can reach after that depends on its own permission rules.
+- **Files:** read-only by default inside `allowed_roots`. Writing, uploading and deleting stay off until turned on at the PC, work only over loopback/Tailscale (and never when the bridge runs elevated), and send deletes to the Recycle Bin. Secret files (`.env`, keys, credentials), `.git` internals and bridge files stay blocked.
+- **Terminal:** off until turned on at the PC and paired with its own key. It needs fingerprint or screen lock on the phone (asked again after 10 idle minutes, 60 s in the background or screen off) and requires Android 11+. It is a real PowerShell that is **not** limited to `allowed_roots` and can do anything your Windows account can, even while the PC is locked.
+- **Proven-done check:** runs only the test command you set at the PC. An agent cannot change that command through the protocol, **but it can change the test files the command runs**. Output is bounded and never logged, and `KUMANDA_*` environment variables are stripped.
 
 Never share the QR code or the token. Read the [bridge guide](bridge/README.md) before you open the bridge to a network.
 
 ## Current limits
 
-- No notifications while the app is in the background.
+- Background notifications use an Android foreground service instead of push (FCM); exempting the app from battery optimization helps keep the connection alive.
+- The phone terminal needs Android 11 or newer.
 - The app's interface and the detailed guides are in Turkish.
 - The app pairs with one PC at a time.
 

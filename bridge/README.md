@@ -96,7 +96,10 @@ zaman yazılmaz, yalnızca maskeli adres.
 | `--qr` | QR kodu ve eşleştirme adresini tekrar göster |
 | `--show-url` | Eşleştirme adresini token'ıyla tam yaz (elle giriş için; ekranı paylaşmayın) |
 | `--rotate-token` | Başlarken yeni token üret. Eşleşmiş cihazlar yeniden eşleşmeli. |
-| `rotate-token` | Köprüyü başlatmadan yeni token üret ve yeni QR'ı göster (`--tailscale` ile Tailscale adresi de). Eski token hemen geçersiz olur; **çalışan köprü** (otomatik başlatılan dahil) birkaç saniye içinde yeni token'a geçer ve bağlı cihazları keser. |
+| `rotate-token` | Köprüyü başlatmadan yeni token üret, terminal anahtarını sil ve yeni QR'ı göster (`--tailscale` ile Tailscale adresi de). Eski token hemen geçersiz olur; **çalışan köprü** (otomatik başlatılan dahil) birkaç saniye içinde yeni token'a geçer ve bağlı cihazları keser. |
+| `switch` | PC anahtarlarını görüntüle veya değiştir (`files-write on\|off`, `terminal on\|off [--new-key]`; aşağıda **Dosyalar ve terminal**). |
+| `check` | Turn sonu kontrol komutlarını yönet (`set`, `remove`; aşağıda **Kanıtlı Bitti**). |
+| `audit` | Denetim kayıtlarını göster (`--limit N`, `--action ACT`, `--json`; son 10.000 satır tutulur). |
 | `--log-level debug` | Ayrıntılı log (CLI'ın stderr çıktısı dahil) |
 | `--log-file YOL` | Logları dosyaya yaz (otomatik başlatmada `.data/bridge.log`) |
 | `install-autostart` / `uninstall-autostart` | Windows açılınca pencere açmadan başlatmayı kur / kaldır (aşağıda) |
@@ -290,6 +293,69 @@ JSON listesi olarak yazar.
 - **Veri:** `.data/kumanda.db` oturumların tüm geçmişini tutar: promptlar, araç
   girdileri, dosya içerikleri, çıktılar. `.data/token` erişim anahtarıdır. İkisi de
   git dışındadır. Klasörü başkalarıyla paylaşmayın.
+
+## Dosyalar ve terminal
+
+- **Dosyalar:** `allowed_roots` içinde listeleme, okuma, arama ve indirme varsayılan
+  olarak açıktır. Yazma, yeni dosya/klasör oluşturma, yükleme ve silme ise PC'deki
+  `files-write` anahtarı açılana kadar kapalıdır. Diski değiştiren işlemler yalnızca
+  loopback/Tailscale bağlantısından ve köprü yönetici olarak çalışmıyorken kabul
+  edilir. Gizli dosyalar (`.env`, anahtarlar, kimlik bilgileri), `.git` içi ve
+  köprünün kendi dosyaları her zaman engellidir. Silinen dosya ve klasörler kalıcı
+  silinmez, **Geri Dönüşüm Kutusu'na** gönderilir. (Dosya yazma açıkken `package.json`,
+  `.vscode/tasks.json`, agent kancaları gibi dosyaları değiştirmenin o projede kod
+  çalıştırmaya yakın olduğunu unutmayın.)
+- **Terminal:** PC'deki `terminal` anahtarı açılana ve telefon kendi terminal
+  anahtarını QR ile eşleştirene kadar kapalıdır. Telefonda **Android 11+** ve parmak
+  izi veya ekran kilidi ister; **10 dakika** boşta kalınca (ayrıca uygulama 60 sn arka
+  planda kalınca veya ekran kapanınca) tekrar sorulur. Parmak izini telefon doğrular;
+  köprü yalnızca anahtar kanıtını görür. **Gerçek bir PowerShell'dir ve
+  `allowed_roots` ile sınırlı değildir:** bilgisayar kilitliyken bile Windows
+  hesabınızın yapabildiği her şeyi yapabilir; gizli dosya kuralları terminalde geçerli
+  değildir. Token yenilemek (`rotate-token`) terminal anahtarını da siler.
+- **Masaüstü uygulaması:** sistem tepsisi simgesiyle durum, eşleştirme QR'ı ve PC
+  anahtarları yönetilir.
+- **Ada programı:** kumanda'da henüz ada penceresi yok. Bilgisayardaki ayrı bir program
+  [ADA.md](ADA.md)'deki gibi bağlanıp oturumları gösterebilir ve onay yanıtlayabilir.
+  Bilgisayar başında olduğunuzu bildirirse telefon bildirimi 20 saniye geciktirir,
+  bekleyen onayı yine de gösterir.
+
+Anahtarları açmak etkileşimli bir konsol ve açıkça `evet` yazılmasını ister:
+
+```powershell
+.venv\Scripts\python -m kumanda_bridge switch
+.venv\Scripts\python -m kumanda_bridge switch files-write on
+.venv\Scripts\python -m kumanda_bridge switch files-write off
+.venv\Scripts\python -m kumanda_bridge switch terminal on
+.venv\Scripts\python -m kumanda_bridge switch terminal on --new-key
+.venv\Scripts\python -m kumanda_bridge switch terminal off
+.venv\Scripts\python -m kumanda_bridge audit
+.venv\Scripts\python -m kumanda_bridge audit --limit 50 --action switch --json
+```
+
+## Kanıtlı Bitti
+
+Dosya değiştiren veya komut çalıştıran bir turn `completed` ile bittiğinde köprü, o
+oturum klasörü için (en uzun eşleşme) PC'de tanımlı test komutunu `cmd.exe /d /s /c`
+ile penceresiz, stdin kapalı, `ProcessTree(breakaway=False)` içinde ve `KUMANDA_*`
+ortam değişkenleri temizlenmiş olarak bir kez çalıştırır. Varsayılan zaman aşımı
+600 sn'dir (10–3600 sn). Çıktı son 64 KB tamponda tutulur, asla loglanmaz (`tail`:
+son 40 satır ve en fazla 4 KB). Yalnızca çıkış kodu `0` geçti sayılır. Kök başına aynı
+anda tek kontrol çalışır; yeni prompt, oturum kapanışı veya köprü kapanışı süren
+kontrolü iptal eder.
+
+**Güvenlik sınırı:** agent tanımlı kontrol komutunu protokol üzerinden değiştiremez
+(telefondaki "Testi yeniden çalıştır" da istemciden komut metni göndermez), **ancak
+komutun çalıştırdığı test dosyalarını değiştirebilir**.
+
+Komut eklemek etkileşimli bir konsol ve açıkça `evet` yazılmasını ister:
+
+```powershell
+.venv\Scripts\python -m kumanda_bridge check
+.venv\Scripts\python -m kumanda_bridge check set <klasör> <komut>
+.venv\Scripts\python -m kumanda_bridge check set <klasör> <komut> --timeout 600
+.venv\Scripts\python -m kumanda_bridge check remove <klasör>
+```
 
 ## Testler
 
