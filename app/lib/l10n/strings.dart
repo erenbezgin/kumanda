@@ -187,8 +187,8 @@ abstract final class S {
   // ----------------------------------------------------------- pairing
   static const pairingTitle = 'Köprüye bağlan';
   static const pairingIntro =
-      'Bilgisayarınızda köprüyü başlatın (python -m kumanda_bridge, Tailscale ile --tailscale) '
-      've terminalde çıkan QR kodu okutun. QR kodu tekrar görmek için --qr seçeneğini kullanın.';
+      "Bilgisayarda saatin yanındaki kumanda simgesine sağ tıklayıp 'QR göster'i seçin ve çıkan QR kodu okutun. "
+      'Köprüyü terminalden çalıştırıyorsanız: python -m kumanda_bridge --qr (Tailscale ile --tailscale).';
   static const scanQr = 'QR kodu okut';
   static const orTypeIt = 'ya da elle girin';
   static const addressLabel = 'Adres';
