@@ -47,9 +47,15 @@ _RETRY_SECONDS = 0.05
 COLS = (20, 500)
 ROWS = (5, 200)
 
-# What an emulator answers by itself to a program's query (device attributes, status,
-# cursor position). Written to the shell, but nobody touched the phone.
-_AUTO_REPLY = re.compile(r"(?:\x1b\[[?>=]?[\d;]*[cnR])+")
+# What an emulator answers by itself to a program's query (device attributes, status, cursor
+# position, window size, mode, focus, OSC and DCS replies). Written to the shell, but nobody
+# touched the phone. Only a whole match counts: a reply mixed with typed text is use.
+_AUTO_REPLY = re.compile(
+    r"(?:\x1b\[[?>=]?[\d;]*(?:[cnRt]|\$y)"
+    r"|\x1b\[[IO]"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1bP[^\x1b]*\x1b\\)+"
+)
 
 Send = Callable[[Hashable, str, dict[str, Any]], None]
 Queued = Callable[[Hashable], int]
@@ -519,16 +525,27 @@ class TerminalManager:
         return {"start": tab.ring.start, "end": tab.ring.end, "cols": tab.cols, "rows": tab.rows}
 
     def detach(self, conn_id: Hashable, terminal_id: object) -> dict[str, Any]:
+        self._require_enabled()
         self._require_grant(conn_id)
         tab = self._tab(terminal_id)
         if tab.conn == conn_id:
             tab.detach(self._clock())
         return {}
 
-    def input(self, conn_id: Hashable, terminal_id: object, data: object) -> dict[str, Any]:
+    def _attached_tab(self, conn_id: Hashable, terminal_id: object) -> _Tab:
+        tab = self._tab(terminal_id)
+        if tab.conn != conn_id:
+            raise TerminalNotFound("terminal bu bağlantıya bağlı değil")
+        return tab
+
+    def input(self, conn_id: Hashable, terminal_id: object, data: object,
+              auto: object = None) -> dict[str, Any]:
+        """``auto``: the emulator answered by itself; written, but it is not use."""
         self._require_enabled()
         grant = self._require_grant(conn_id)
-        tab = self._tab(terminal_id)
+        tab = self._attached_tab(conn_id, terminal_id)
+        if auto is not None and not isinstance(auto, bool):
+            raise InvalidTerminalParams("auto true veya false olmalı")
         if tab.exited:
             raise TerminalNotFound("terminal kapandı")
         try:
@@ -542,7 +559,7 @@ class TerminalManager:
         with tab.write_ready:
             if tab.write_bytes + size > MAX_PENDING_INPUT_BYTES:
                 raise TerminalFailed("input_full")
-            if not _AUTO_REPLY.fullmatch(str(data)):
+            if not auto and not _AUTO_REPLY.fullmatch(str(data)):
                 self.auth.use(grant)
             tab.writes.append((str(data), size))
             tab.write_bytes += size
@@ -559,8 +576,9 @@ class TerminalManager:
         self._schedule(tab)
 
     def resize(self, conn_id: Hashable, terminal_id: object, cols: object, rows: object) -> dict[str, Any]:
+        self._require_enabled()
         self._require_grant(conn_id)
-        tab = self._tab(terminal_id)
+        tab = self._attached_tab(conn_id, terminal_id)
         tab.cols, tab.rows = _integer(cols, "cols", *COLS), _integer(rows, "rows", *ROWS)
         if not tab.exited:
             try:
@@ -572,6 +590,7 @@ class TerminalManager:
     # ---------------------------------------------------------------- closing
 
     async def close(self, conn_id: Hashable, terminal_id: object) -> dict[str, Any]:
+        self._require_enabled()  # off ends every tab, as "switched_off"
         self._require_grant(conn_id)
         tab = self._tab(terminal_id)
         task = self._begin_close(tab, "client", {conn_id})
@@ -696,8 +715,8 @@ class TerminalManager:
         if conn_id is None or (tab.close_reason is not None and not draining):
             return
         grant = self._grants.get(conn_id)
-        if grant is None or not self.auth.fresh(grant):
-            self._sweep()  # no output past the idle limit, tick or no tick
+        if grant is None or not self.auth.live(grant):  # one key read per wake-up
+            self._sweep()  # no output past the idle limit or a changed key, tick or no tick
             return
         while tab.sent < tab.ring.end:
             room = WINDOW_BYTES - tab.unacked

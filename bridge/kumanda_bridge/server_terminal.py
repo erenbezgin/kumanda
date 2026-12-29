@@ -53,7 +53,8 @@ def handlers(client: ClientConnection) -> dict[str, Handler]:
 
     async def input_(params: dict[str, Any]) -> Any:
         with operation(audit, s.M_TERMINAL_INPUT, conn_id):
-            return manager.input(conn_id, params.get("terminalId"), params.get("data"))
+            return manager.input(
+                conn_id, params.get("terminalId"), params.get("data"), params.get("auto"))
 
     async def resize(params: dict[str, Any]) -> Any:
         with operation(audit, s.M_TERMINAL_RESIZE, conn_id):

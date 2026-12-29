@@ -112,9 +112,16 @@ class TerminalAuth:
         self._bad_proofs = 0
         self._locked_until: float | None = None
 
+    def _read_key(self) -> bytes | None:
+        """A key that cannot be read is no key: nothing here may stop the watchers."""
+        try:
+            return self._key()
+        except Exception:
+            return None
+
     @property
     def paired(self) -> bool:
-        return bool(self._key())
+        return bool(self._read_key())
 
     def _check_lockout(self) -> None:
         if self._locked_until is None:
@@ -125,7 +132,7 @@ class TerminalAuth:
 
     def challenge(self, conn_id: Hashable) -> str:
         self._check_lockout()
-        if not self._key():
+        if not self._read_key():
             raise TerminalLocked("not_paired")
         nonce = secrets.token_urlsafe(32)
         self._nonces[conn_id] = (nonce, self._clock() + NONCE_SECONDS)
@@ -134,7 +141,7 @@ class TerminalAuth:
     def unlock(self, conn_id: Hashable, nonce: object, mac: object) -> str:
         """Return a new grant. The connection's nonce is used up, right or wrong."""
         self._check_lockout()
-        key = self._key()
+        key = self._read_key()
         if not key:
             raise TerminalLocked("not_paired")
         issued, expires = self._nonces.pop(conn_id, ("", 0.0))
@@ -159,10 +166,14 @@ class TerminalAuth:
             return "unlock_required"
         if self._clock() - entry.last_use >= self.idle_seconds:
             return "idle"
-        key = self._key()
+        key = self._read_key()
         if not key or hashlib.sha256(key).digest() != entry.key_id:
             return "not_paired"
         return None
+
+    def live(self, grant: str) -> bool:
+        """Known, not idle and made with the current key. Reads the key."""
+        return self._problem(grant) is None
 
     def fresh(self, grant: str) -> bool:
         """Known and not idle; reads no key, so it is cheap enough for every output chunk."""
