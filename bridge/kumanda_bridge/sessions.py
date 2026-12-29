@@ -126,7 +126,11 @@ class SessionManager:
         self.registry = registry or AgentRegistry(config)
         self.broker = PermissionBroker(store, self.emit, hub.broadcast, config.permission_timeout_seconds)
         self.broker.auto = self._auto_decide
-        self.rules = rules.RuleSet.from_config(config.never_auto_commands, config.never_auto_paths)
+        self.rules = rules.RuleSet.from_config(
+            config.never_auto_commands,
+            config.never_auto_paths,
+            protected_paths=rules.protected_paths_for_config(config),
+        )
         self._factory = session_factory
         self._sessions: dict[str, AgentSession] = {}
         self._modes: dict[str, ApprovalMode] = {}

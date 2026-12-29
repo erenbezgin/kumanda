@@ -25,11 +25,14 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from .config import APPROVAL_MODES, normalize_path
+from . import config as _config
+from .config import APPROVAL_MODES, Config, normalize_path
 
 MODE_ASK, MODE_EDITS, MODE_ALL = APPROVAL_MODES
 MODE_RANK = {mode: rank for rank, mode in enumerate(APPROVAL_MODES)}
@@ -54,6 +57,7 @@ NEVER_SHUTDOWN = "shutdown"
 NEVER_DOWNLOAD_EXEC = "download_exec"
 NEVER_ENCODED = "encoded_command"
 NEVER_PERMISSIONS = "permission_request"
+NEVER_BRIDGE_FILES = "bridge_files"
 NEVER_CONFIG_COMMAND = "config_command"
 NEVER_CONFIG_PATH = "config_path"
 ASK_CODEX_SHELL = "codex_shell"
@@ -74,6 +78,7 @@ REASONS = {
     NEVER_DOWNLOAD_EXEC: "indirip çalıştırma",
     NEVER_ENCODED: "kodlanmış (encoded) PowerShell komutu",
     NEVER_PERMISSIONS: "ek izin isteği",
+    NEVER_BRIDGE_FILES: "köprü dosyaları, ayarları veya anahtar komutları",
     NEVER_CONFIG_COMMAND: "config.toml'daki never_auto_commands kuralı",
     NEVER_CONFIG_PATH: "config.toml'daki never_auto_paths kuralı",
     ASK_CODEX_SHELL: "Codex'in shell komutları her zaman sorulur",
@@ -98,16 +103,52 @@ class Verdict:
         return f"auto:{self.rule}"
 
 
+def base_protected_paths() -> tuple[str, ...]:
+    """Bridge install and Python runtime paths always protected from auto-approval (TASARIM §4.3)."""
+    raw: list[str | os.PathLike[str]] = [_config.BRIDGE_DIR, sys.prefix, sys.base_prefix]
+    if getattr(sys, "frozen", False):
+        raw.append(Path(sys.executable).parent)
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            raw.append(meipass)
+    return tuple(dict.fromkeys(normalize_path(p) for p in raw if p))
+
+
+def protected_paths_for_config(config: Config) -> tuple[str, ...]:
+    """All protected bridge paths for ``config``: base install/runtime paths, config.toml and data_dir."""
+    extra: list[str | os.PathLike[str]] = []
+    if config.source_path is not None:
+        extra.append(config.source_path)
+    if config.data_dir is not None:
+        extra.append(config.data_dir)
+    return tuple(dict.fromkeys((*base_protected_paths(), *(normalize_path(p) for p in extra))))
+
+
 @dataclass(frozen=True)
 class RuleSet:
-    """Extra never-auto rules from config.toml."""
+    """Extra never-auto rules from config.toml, plus protected bridge paths."""
 
     commands: tuple[re.Pattern[str], ...] = ()
     paths: tuple[str, ...] = ()
+    protected_paths: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.protected_paths:
+            normalized = tuple(dict.fromkeys(normalize_path(p) for p in self.protected_paths if p))
+            object.__setattr__(self, "protected_paths", normalized)
 
     @classmethod
-    def from_config(cls, commands: Iterable[str], paths: Iterable[str]) -> RuleSet:
-        return cls(tuple(re.compile(c, re.IGNORECASE) for c in commands), tuple(p.lower() for p in paths))
+    def from_config(
+        cls,
+        commands: Iterable[str],
+        paths: Iterable[str],
+        protected_paths: Iterable[str | os.PathLike[str]] = (),
+    ) -> RuleSet:
+        return cls(
+            tuple(re.compile(c, re.IGNORECASE) for c in commands),
+            tuple(p.lower() for p in paths),
+            tuple(os.fspath(p) for p in protected_paths if p),
+        )
 
 
 def modes_for(agent: str, max_mode: str) -> list[str]:
@@ -149,6 +190,10 @@ def _inside(path: str, folder: str) -> bool:
         return os.path.commonpath([folder, path]) == folder
     except ValueError:  # another drive
         return False
+
+
+def _is_protected(resolved: str, rules: RuleSet) -> bool:
+    return any(_inside(resolved, p) for p in (*base_protected_paths(), *rules.protected_paths))
 
 
 def resolve_target(raw: str, cwd: str) -> str | None:
@@ -224,7 +269,11 @@ def _path_rule(paths: Sequence[str], cwd: str, rules: RuleSet) -> str | None:
     folder = normalize_path(cwd)
     for raw in paths:
         resolved = resolve_target(raw, cwd)
-        if resolved is None or not _inside(resolved, folder):
+        if resolved is None:
+            return NEVER_OUTSIDE
+        if _is_protected(resolved, rules):
+            return NEVER_BRIDGE_FILES
+        if not _inside(resolved, folder):
             return NEVER_OUTSIDE
         relative = os.path.relpath(resolved, folder)
         if is_secret(relative) or is_secret(raw):
@@ -306,6 +355,9 @@ COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
                          r"|\b(?:set|new|remove|rename|clear)-itemproperty\b"),
         (NEVER_SHUTDOWN, r"\bshutdown\b|\b(?:restart|stop)-computer\b|\blogoff\b|\bpowrprof\b|\bsuspend-bitlocker\b"),
         (NEVER_ENCODED, r"\b(?:powershell|pwsh)(?:\.exe)?\b[^|;&\n]*\s-(?:e|ec|en\w*)\b"),
+        # Bridge switches and token rotation: never let an agent flip PC-only switches or rotate tokens.
+        (NEVER_BRIDGE_FILES, r"\bkumanda_bridge\b.*\b(?:switch|switches|rotate-token)\b"),
+        (NEVER_BRIDGE_FILES, r"\bkumanda(?:\.exe)?\b.*--bridge\b.*\b(?:switch|rotate-token)\b"),
     )
 )
 _DOWNLOAD = re.compile(r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin"
@@ -333,10 +385,16 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
     if _ENV_PATH.search(text):
         return NEVER_OUTSIDE
     folder = normalize_path(cwd)
+    if _is_protected(folder, rules):
+        return NEVER_BRIDGE_FILES
     quoted, rest = quoted_absolute_paths(command)
     for raw in quoted:
         resolved = resolve_target(raw, cwd)
-        if resolved is None or not _inside(resolved, folder):
+        if resolved is None:
+            return NEVER_OUTSIDE
+        if _is_protected(resolved, rules):
+            return NEVER_BRIDGE_FILES
+        if not _inside(resolved, folder):
             return NEVER_OUTSIDE
         relative = os.path.relpath(resolved, folder)
         if is_secret(relative) or is_secret(raw):
@@ -347,7 +405,11 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
     text = normalize_command(rest)
     for match in _ABSOLUTE_IN_COMMAND.finditer(text):
         resolved = resolve_target(match.group(0), cwd)
-        if resolved is None or not _inside(resolved, folder):
+        if resolved is None:
+            return NEVER_OUTSIDE
+        if _is_protected(resolved, rules):
+            return NEVER_BRIDGE_FILES
+        if not _inside(resolved, folder):
             return NEVER_OUTSIDE
     for token in re.split(r"[\s|;&<>,()=]+", text):
         if not token:
@@ -358,8 +420,16 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
             return NEVER_OUTSIDE
         if ".." in re.split(r"[\\/]", token):
             resolved = resolve_target(token, cwd)
-            if resolved is None or not _inside(resolved, folder):
+            if resolved is None:
                 return NEVER_OUTSIDE
+            if _is_protected(resolved, rules):
+                return NEVER_BRIDGE_FILES
+            if not _inside(resolved, folder):
+                return NEVER_OUTSIDE
+        else:
+            resolved = resolve_target(token, cwd)
+            if resolved is not None and _is_protected(resolved, rules):
+                return NEVER_BRIDGE_FILES
         # Any component, the last one too: "rmdir .git" and "mv .git x" target the folder itself.
         if is_secret(token) or any(_windows_name(p) == ".git" for p in re.split(r"[\\/]+", token)):
             return NEVER_SECRET if is_secret(token) else NEVER_GIT_INTERNALS

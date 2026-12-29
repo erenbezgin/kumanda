@@ -376,3 +376,89 @@ def test_resolve_target_forms(project):
     assert resolve_target("", str(project)) is None
     assert resolve_target("a\0b", str(project)) is None
     assert resolve_target("src/x.py", str(project)) == os.path.normcase(os.path.realpath(project / "src" / "x.py"))
+
+
+# ------------------------------------------------------------ bridge_files
+
+
+@pytest.mark.parametrize("command", [
+    "python -m kumanda_bridge switch terminal on",
+    "python -m kumanda_bridge switch files-write on",
+    "python -m kumanda_bridge --config C:\\kumanda\\config.toml switch terminal off",
+    "python -m kumanda_bridge rotate-token",
+    "python -m kumanda_bridge --rotate-token",
+    "python -m k`u`manda_bridge s`w`itch terminal on",
+    "python -c \"from kumanda_bridge import switches; switches.save(p, s)\"",
+    "kumanda.exe --bridge switch terminal on",
+    "kumanda.exe --bridge --config config.toml switch files-write on",
+    "kumanda.exe --bridge rotate-token",
+    "kumanda.exe --bridge --rotate-token",
+    '"C:\\Program Files\\kumanda\\kumanda.exe" --bridge switch terminal on',
+    ".\\kumanda --bridge switch terminal on",
+    "kumanda.exe \u2013\u2013bridge sw`i`tch terminal on",
+])
+def test_bridge_switch_and_rotate_commands_are_never_auto(project, command):
+    for mode in ("edits", "all"):
+        verdict = decide(shell(command), project, mode=mode)
+        assert verdict == r.Verdict(False, r.NEVER_BRIDGE_FILES), (command, mode, verdict)
+
+
+def test_unrelated_switch_or_doctor_commands_are_still_allowed(project):
+    assert decide(shell("git switch main"), project).auto
+    assert decide(shell("python -m kumanda_bridge doctor"), project).auto
+
+
+def test_protected_bridge_paths_are_never_auto(tmp_path, monkeypatch):
+    from kumanda_bridge.config import BRIDGE_DIR, Config
+    from kumanda_bridge.hub import Hub
+    from kumanda_bridge.sessions import SessionManager
+    from kumanda_bridge.store import Store
+
+    workspace = tmp_path / "repo"
+    app_dir = workspace / "app"
+    custom_data = workspace / "state"
+    dot_data = workspace / ".data"
+    for d in (app_dir, custom_data, dot_data):
+        d.mkdir(parents=True)
+    cfg_file = workspace / "config.toml"
+    cfg_file.write_text("", encoding="utf-8")
+
+    cfg = Config(allowed_roots=(str(workspace),), data_dir=custom_data, source_path=cfg_file)
+    rule_set = RuleSet.from_config([], [], protected_paths=r.protected_paths_for_config(cfg))
+
+    # Ordinary file inside workspace is allowed; protected files get bridge_files.
+    assert decide(edit(app_dir / "main.py"), workspace, rules=rule_set).auto
+    for target in (
+        cfg_file,
+        custom_data / "switches.json",
+        BRIDGE_DIR / "kumanda_bridge" / "rules.py",
+        os.path.join(sys.prefix, "Lib", "site.py"),
+        os.path.join(sys.base_prefix, "Lib", "os.py"),
+    ):
+        assert decide(edit(target), workspace, rules=rule_set) == r.Verdict(False, r.NEVER_BRIDGE_FILES), target
+
+    # Even when data_dir is named ".data", bridge_files takes precedence over secret_file.
+    dot_cfg = Config(allowed_roots=(str(workspace),), data_dir=dot_data, source_path=cfg_file)
+    dot_rules = RuleSet.from_config([], [], protected_paths=r.protected_paths_for_config(dot_cfg))
+    assert decide(edit(dot_data / "switches.json"), workspace, rules=dot_rules).rule == r.NEVER_BRIDGE_FILES
+
+    # Shell commands referencing protected paths (relative, absolute, or running inside one).
+    assert decide(shell("echo {} > state/switches.json"), workspace, rules=rule_set).rule == r.NEVER_BRIDGE_FILES
+    assert decide(shell(f'type "{cfg_file}"'), workspace, rules=rule_set).rule == r.NEVER_BRIDGE_FILES
+    assert decide(shell("echo x > switches.json"), custom_data, rules=rule_set).rule == r.NEVER_BRIDGE_FILES
+
+    # SessionManager passes config's protected paths into its RuleSet automatically.
+    store = Store(tmp_path / "kumanda.db")
+    try:
+        manager = SessionManager(config=cfg, store=store, hub=Hub(), cli_path=None)
+        assert decide(edit(cfg_file), workspace, rules=manager.rules).rule == r.NEVER_BRIDGE_FILES
+        assert decide(edit(custom_data / "switches.json"), workspace, rules=manager.rules).rule == r.NEVER_BRIDGE_FILES
+    finally:
+        store.close()
+
+    # Frozen executable folder is also protected.
+    frozen_dir = workspace / "frozen"
+    frozen_dir.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(frozen_dir / "kumanda.exe"))
+    assert decide(edit(frozen_dir / "kumanda.exe"), workspace).rule == r.NEVER_BRIDGE_FILES
