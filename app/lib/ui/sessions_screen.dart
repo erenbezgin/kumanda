@@ -13,6 +13,7 @@ import 'format.dart';
 import 'new_session_sheet.dart';
 import 'session_screen.dart';
 import 'settings_screen.dart';
+import 'terminal/terminal_screen.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/connection_banner.dart';
 
@@ -81,6 +82,13 @@ class SessionsScreen extends ConsumerWidget {
             icon: const Icon(Icons.folder_outlined),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const FilesScreen()),
+            ),
+          ),
+          IconButton(
+            tooltip: S.terminalTitle,
+            icon: const Icon(Icons.terminal),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const TerminalScreen()),
             ),
           ),
           IconButton(

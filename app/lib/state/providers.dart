@@ -9,6 +9,7 @@ import '../protocol/bridge_client.dart';
 import '../protocol/pairing.dart';
 import '../ui/files/file_transfer.dart';
 import 'pairing_storage.dart';
+import 'terminal_key_platform.dart';
 
 final bridgeClientProvider = Provider<BridgeClient>((ref) {
   final client = BridgeClient();
@@ -25,6 +26,12 @@ final notificationPlatformProvider = Provider<NotificationPlatform>((ref) {
 final fileTransferPlatformProvider = Provider<FileTransferPlatform>(
   (ref) => const MethodChannelFileTransferPlatform(),
 );
+
+final terminalKeyPlatformProvider = Provider<TerminalKeyPlatform>((ref) {
+  final platform = MethodChannelTerminalKeyPlatform();
+  ref.onDispose(platform.dispose);
+  return platform;
+});
 
 final notificationControllerProvider = Provider<NotificationController>((ref) {
   final controller = NotificationController(ref);
@@ -48,6 +55,10 @@ class PairingNotifier extends AsyncNotifier<Pairing?> {
 
   Future<void> forget() async {
     await ref.read(pairingStorageProvider).delete();
+    // Deleting the bridge pairing also deletes the terminal key (best effort).
+    try {
+      await ref.read(terminalKeyPlatformProvider).deleteKey();
+    } catch (_) {}
     state = const AsyncData(null);
   }
 }

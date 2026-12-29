@@ -659,4 +659,96 @@ abstract final class S {
     'hard_link' => 'Sert bağlantı korumalı ya da dış bir dosyayı gösteriyor',
     _ => 'Erişim engellendi ($reason)',
   };
+
+  // ----------------------------------------------------------- terminal
+  static const terminalTitle = 'Terminal';
+  static const terminalNeedsAndroid11 = 'Terminal için Android 11 gerekir';
+  static const terminalWarningTitle = 'Terminal yetki uyarısı';
+  static const terminalWarningText =
+      'Terminal klasör sınırı tanımaz. İzinli klasörler yalnızca başlangıç yerini belirler; '
+      'buradaki komutlar bilgisayarda sizin yapabildiğiniz her şeyi yapabilir: her dosyayı okur, '
+      'siler, program kurar. Bilgisayar kilitliyken de çalışır.';
+  static const terminalBiometricNotice =
+      'Parmak izini telefonunuz denetler; köprü yalnızca telefonun terminal anahtarını bildiğini görür.';
+  static const terminalWarningAccept = 'Anladım, devam et';
+  static const terminalOutputSkipped = '… çıktı atlandı';
+  static const terminalFeatureOffTitle = 'Terminal bilgisayarda kapalı';
+  static const terminalFeatureOffBody =
+      'Açmak için bilgisayarda sistem tepsisi menüsünden "Telefondan terminal" seçeneğini '
+      'açın ya da şu komutu çalıştırın:';
+  static const terminalFeatureOffCommand = 'python -m kumanda_bridge switch terminal on';
+  static const terminalNotPairedTitle = 'Terminal eşleştirilmemiş';
+  static const terminalNotPairedBody =
+      'Bilgisayarda terminal QR kodunu açıp ("Telefondan terminal" veya '
+      'python -m kumanda_bridge switch terminal on) okutun.';
+  static const terminalKeyInvalidated =
+      'Terminal anahtarı geçersiz oldu (biyometrik kayıt veya ekran kilidi değişmiş olabilir). '
+      'Lütfen terminali yeniden eşleştirin.';
+  static const terminalNoScreenLock =
+      'Terminal anahtarını korumak için telefonda parmak izi veya ekran kilidi (PIN/desen/şifre) ayarlı olmalı.';
+  static const terminalAuthCancelled = 'Kimlik doğrulama iptal edildi.';
+  static const terminalAuthBusy = 'Kimlik doğrulama zaten açık.';
+  static const terminalKeyError = 'Terminal anahtarı kullanılamadı.';
+  static const terminalScanQrTitle = 'Terminal QR kodu';
+  static const terminalScanQrHint = 'Bilgisayarda gösterilen terminal QR kodunu çerçeveye getirin.';
+  static const terminalInvalidQrCode = 'Bu bir kumanda terminal anahtarı kodu değil.';
+  static const terminalKeyLabel = 'Terminal anahtarı';
+  static const terminalKeyHelper = 'kumanda-terminal:1:...';
+  static const terminalShowKey = 'Anahtarı göster';
+  static const terminalHideKey = 'Anahtarı gizle';
+  static const terminalSaveKey = 'Anahtarı kaydet';
+  static const terminalRepairKey = 'Terminal anahtarını yeniden eşleştir';
+  static const terminalDeleteKey = 'Terminal anahtarını sil';
+  static const terminalDeleteKeyQuestion =
+      'Bu telefondaki terminal anahtarı silinsin mi? Tekrar kullanmak için bilgisayardaki terminal QR kodunu yeniden okutmanız gerekir.';
+  static const terminalPromptTitle = 'Terminali aç';
+  static const terminalPromptSubtitle = 'Terminal kilidini açmak için doğrulayın';
+  static const terminalUnlock = 'Kilidi aç';
+  static const terminalUnlocking = 'Doğrulanıyor…';
+  static const terminalLockTitle = 'Terminal kilitli';
+  static const terminalLockUnlockRequired = 'Devam etmek için parmak izi veya ekran kilidiyle doğrulayın.';
+  static const terminalLockIdle = 'Uzun süre kullanılmadığı için kilitlendi. Tekrar doğrulayın.';
+  static const terminalLockBackground = 'Uygulama 60 saniyeden fazla arka planda kaldığı için kilitlendi.';
+  static const terminalLockScreenOff = 'Ekran kapandığı için kilitlendi.';
+  static const terminalLockSwitchedOff = 'Terminal bilgisayardan kapatıldı.';
+  static const terminalLockTokenRotated = "Köprü token'ı yenilendiği için terminal kapatıldı; yeniden eşleştirin.";
+  static const terminalLockTooManyAttempts = 'Çok fazla hatalı deneme: 10 dakika sonra tekrar deneyin.';
+  static const terminalLockBadProof = 'Terminal kilidi açılamadı. Anahtarı yeniden eşleştirmeniz gerekebilir.';
+  static const terminalErrorStart = 'Terminal başlatılamadı.';
+  static const terminalErrorMaxTabs = 'En fazla sekme sayısına ulaşıldı; önce bir sekmeyi kapatın.';
+  static const terminalErrorInputFull = 'Program girdiyi okumuyor; biraz sonra tekrar deneyin.';
+  static const terminalErrorNotFound = 'Terminal sekmesi bulunamadı veya kapandı.';
+  static const terminalNewTab = 'Yeni sekme';
+  static const terminalNoTabs = 'Açık terminal sekmesi yok.';
+  static const terminalCloseTabTitle = 'Sekmeyi kapat';
+  static const terminalCloseTabQuestion =
+      'Bu terminal sekmesi ve içinde çalışan süreçler sonlandırılsın mı?';
+  static const terminalTabExited = 'Kabuk kapandı';
+  static String terminalTabExitedCode(int code) => 'Kabuk kapandı (çıkış kodu: $code)';
+  static const terminalPickFolderTitle = 'Başlangıç klasörü seç';
+  static const terminalPickFolderNote =
+      'Seçtiğiniz klasör yalnızca terminalin başlangıç yeridir; komutlar klasör sınırı tanımaz.';
+  static const terminalOpenHere = 'Bu klasörde aç';
+  static const terminalKeyEsc = 'Esc';
+  static const terminalKeyTab = 'Tab';
+  static const terminalKeyCtrl = 'Ctrl';
+  static const terminalKeyCtrlC = 'Ctrl+C';
+  static const terminalKeyPaste = 'Yapıştır';
+  static const terminalKeyUp = 'Yukarı ok';
+  static const terminalKeyDown = 'Aşağı ok';
+  static const terminalKeyLeft = 'Sol ok';
+  static const terminalKeyRight = 'Sağ ok';
+  static const terminalQuickCommands = 'Hızlı komutlar';
+  static const terminalNoQuickCommands = 'Henüz hızlı komut eklenmedi.';
+  static const terminalAddQuickCommand = 'Komut ekle';
+  static const terminalEditQuickCommand = 'Komutu düzenle';
+  static const terminalQuickCommandLabel = 'Etiket';
+  static const terminalQuickCommandText = 'Komut';
+  static const terminalQuickCommandEnter = "Enter'a da bas";
+  static const terminalQuickCommandValidation = 'Etiket ve komut boş olamaz.';
+  static const terminalPasteMultilineTitle = 'Çok satırlı yapıştırma';
+  static String terminalPasteMultilineBody(int lines) =>
+      'Panodaki metin $lines satır içeriyor; satır sonları komutları hemen çalıştırabilir. Yapıştırılsın mı?';
+  static const terminalPasteConfirm = 'Yapıştır';
+  static const terminalClipboardEmpty = 'Pano boş.';
 }

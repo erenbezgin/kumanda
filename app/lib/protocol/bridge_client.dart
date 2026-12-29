@@ -18,6 +18,7 @@ import 'json.dart';
 import 'jsonrpc.dart';
 import 'models.dart';
 import 'pairing.dart';
+import 'terminal_models.dart';
 import 'transport.dart';
 
 const clientName = 'kumanda-android';
@@ -119,6 +120,21 @@ final class BridgeHistoryReset extends BridgeEvent {
 final class FeaturesChanged extends BridgeEvent {
   const FeaturesChanged(this.features);
   final BridgeFeatures features;
+}
+
+final class TerminalOutputReceived extends BridgeEvent {
+  const TerminalOutputReceived(this.event);
+  final TerminalOutputEvent event;
+}
+
+final class TerminalExitedReceived extends BridgeEvent {
+  const TerminalExitedReceived(this.event);
+  final TerminalExitedEvent event;
+}
+
+final class TerminalLockedReceived extends BridgeEvent {
+  const TerminalLockedReceived(this.event);
+  final TerminalLockedEvent event;
 }
 
 class BridgeDisconnectedException implements Exception {
@@ -495,6 +511,12 @@ class BridgeClient {
         _handleUpdate(conn, params);
       case RpcNotification(method: 'features/changed', :final params):
         _handleFeaturesChanged(conn, params);
+      case RpcNotification(method: 'terminal/output', :final params):
+        _handleTerminalOutput(conn, params);
+      case RpcNotification(method: 'terminal/exited', :final params):
+        _handleTerminalExited(conn, params);
+      case RpcNotification(method: 'terminal/locked', :final params):
+        _handleTerminalLocked(conn, params);
       case RpcNotification():
         break;
       case RpcRequest(method: 'session/request_permission'):
@@ -577,6 +599,29 @@ class BridgeClient {
     _emit(FeaturesChanged(BridgeFeatures.fromJson(featuresJson)));
   }
 
+  void _handleTerminalOutput(_Connection conn, Json params) {
+    if (!conn.ready) return;
+    try {
+      _emit(TerminalOutputReceived(TerminalOutputEvent.fromJson(params)));
+    } on FormatException {
+      return;
+    }
+  }
+
+  void _handleTerminalExited(_Connection conn, Json params) {
+    if (!conn.ready) return;
+    try {
+      _emit(TerminalExitedReceived(TerminalExitedEvent.fromJson(params)));
+    } on FormatException {
+      return;
+    }
+  }
+
+  void _handleTerminalLocked(_Connection conn, Json params) {
+    if (!conn.ready) return;
+    _emit(TerminalLockedReceived(TerminalLockedEvent.fromJson(params)));
+  }
+
   void _handlePermissionRequest(_Connection conn, RpcRequest message) {
     if (!conn.ready) return;
     final resent = conn.resendLeft > 0;
@@ -619,6 +664,13 @@ class BridgeClient {
         throw TimeoutException('$method timed out', limit);
       },
     );
+  }
+
+  /// Sends a JSON-RPC notification (no `id`, no response expected).
+  bool notify(String method, Json params) {
+    final conn = _current;
+    if (conn == null || !conn.ready) return false;
+    return _send(conn, encodeNotification(method, params));
   }
 
   /// Answers a `session/request_permission`. False when not connected.
@@ -806,6 +858,79 @@ class BridgeClient {
       'result',
     ),
   );
+
+  // --------------------------------------------------------------- terminal
+
+  Future<TerminalChallenge> terminalChallenge() async => TerminalChallenge.fromJson(
+    asJson(await request('terminal/challenge', const {}), 'result'),
+  );
+
+  Future<TerminalUnlockResult> terminalUnlock({
+    required String nonce,
+    required String mac,
+  }) async => TerminalUnlockResult.fromJson(
+    asJson(await request('terminal/unlock', {'nonce': nonce, 'mac': mac}), 'result'),
+  );
+
+  Future<TerminalUnlockResult> terminalUnlockWithGrant(String grant) async =>
+      TerminalUnlockResult.fromJson(
+        asJson(await request('terminal/unlock', {'grant': grant}), 'result'),
+      );
+
+  Future<TerminalOpenResult> terminalOpen({
+    required String cwd,
+    required int cols,
+    required int rows,
+  }) async => TerminalOpenResult.fromJson(
+    asJson(
+      await request('terminal/open', {'cwd': cwd, 'cols': cols, 'rows': rows}),
+      'result',
+    ),
+  );
+
+  Future<List<TerminalSummary>> terminalList() async {
+    final result = asJson(await request('terminal/list', const {}), 'result');
+    return [
+      for (final item in optList(result, 'terminals'))
+        TerminalSummary.fromJson(asJson(item, 'terminal')),
+    ];
+  }
+
+  Future<TerminalAttachResult> terminalAttach(
+    String terminalId, {
+    int? fromOffset,
+  }) async => TerminalAttachResult.fromJson(
+    asJson(
+      await request('terminal/attach', {
+        'terminalId': terminalId,
+        'fromOffset': ?fromOffset,
+      }),
+      'result',
+    ),
+  );
+
+  Future<void> terminalDetach(String terminalId) =>
+      request('terminal/detach', {'terminalId': terminalId});
+
+  Future<void> terminalInput(String terminalId, String data) =>
+      request('terminal/input', {'terminalId': terminalId, 'data': data});
+
+  Future<void> terminalResize({
+    required String terminalId,
+    required int cols,
+    required int rows,
+  }) => request('terminal/resize', {
+    'terminalId': terminalId,
+    'cols': cols,
+    'rows': rows,
+  });
+
+  /// Notification (no JSON-RPC `id`): acknowledges received bytes up to [offset].
+  bool terminalAck(String terminalId, int offset) =>
+      notify('terminal/ack', {'terminalId': terminalId, 'offset': offset});
+
+  Future<void> terminalClose(String terminalId) =>
+      request('terminal/close', {'terminalId': terminalId});
 
   /// Resolves when the turn ends (ACP). The same outcome also arrives as a
   /// `turn_end` event, which is what the UI should rely on.

@@ -10,6 +10,7 @@ import 'l10n/strings.dart';
 import 'notifications/notification_platform.dart';
 import 'state/bridge_store.dart';
 import 'state/providers.dart';
+import 'state/terminal_controller.dart';
 import 'ui/pairing_screen.dart';
 import 'ui/session_screen.dart';
 import 'ui/sessions_screen.dart';
@@ -51,9 +52,16 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
       onResume: () {
         notifications.setForeground(true);
         ref.read(bridgeClientProvider).retryNow();
+        ref.read(terminalControllerProvider.notifier).onAppResumed();
       },
-      onPause: () => notifications.setForeground(false),
-      onHide: () => notifications.setForeground(false),
+      onPause: () {
+        notifications.setForeground(false);
+        ref.read(terminalControllerProvider.notifier).onAppPaused();
+      },
+      onHide: () {
+        notifications.setForeground(false);
+        ref.read(terminalControllerProvider.notifier).onAppPaused();
+      },
     );
   }
 

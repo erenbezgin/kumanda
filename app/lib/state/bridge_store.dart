@@ -163,6 +163,10 @@ class BridgeStore extends Notifier<BridgeState> {
         state = state.copyWith(timelines: {}, approvals: {});
       case FeaturesChanged(:final features):
         state = state.copyWith(features: features);
+      case TerminalOutputReceived():
+      case TerminalExitedReceived():
+      case TerminalLockedReceived():
+        break;
     }
   }
 

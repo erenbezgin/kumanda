@@ -1,4 +1,6 @@
-/// Reads the bridge's pairing QR code with the camera. Pops with a [Pairing].
+/// Reads a QR code with the camera. By default parses a bridge pairing URL
+/// and pops with a [Pairing]; callers can supply [parseCode] to reuse the
+/// scanner for other codes (such as `kumanda-terminal:1:<key>`).
 library;
 
 import 'package:flutter/material.dart';
@@ -9,7 +11,19 @@ import '../protocol/pairing.dart';
 import 'format.dart';
 
 class ScannerScreen extends StatefulWidget {
-  const ScannerScreen({super.key});
+  const ScannerScreen({
+    super.key,
+    this.parseCode,
+    this.title = S.scannerTitle,
+    this.hint = S.scannerHint,
+    this.invalidCodeMessage = S.notAPairingCode,
+  });
+
+  /// Custom parser; throws [FormatException] for rejected codes.
+  final Object? Function(String raw)? parseCode;
+  final String title;
+  final String hint;
+  final String invalidCodeMessage;
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
@@ -32,14 +46,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final value = barcode.rawValue;
       if (value == null || value.isEmpty) continue;
       try {
-        final pairing = Pairing.fromPairingUrl(value);
+        final parsed = widget.parseCode != null
+            ? widget.parseCode!(value)
+            : Pairing.fromPairingUrl(value);
         _done = true;
-        Navigator.of(context).pop(pairing);
+        Navigator.of(context).pop(parsed);
         return;
       } on FormatException {
         if (value != _lastRejected) {
           _lastRejected = value; // say it once per code, not on every frame
-          showError(context, S.notAPairingCode);
+          showError(context, widget.invalidCodeMessage);
         }
       }
     }
@@ -50,7 +66,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text(S.scannerTitle),
+        title: Text(widget.title),
         actions: [
           IconButton(
             tooltip: S.torch,
@@ -87,7 +103,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
                 child: Text(
-                  S.scannerHint,
+                  widget.hint,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white),
                 ),

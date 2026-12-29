@@ -160,6 +160,9 @@ class NotificationController {
     switch (event) {
       case BridgeConnected():
       case FeaturesChanged():
+      case TerminalOutputReceived():
+      case TerminalExitedReceived():
+      case TerminalLockedReceived():
         break;
       case PermissionRequestReceived(:final request):
         if (!_notificationsActive) return;

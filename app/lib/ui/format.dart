@@ -139,6 +139,19 @@ String errorText(Object error) => switch (error) {
     _ => e.message.isEmpty ? S.fileTooLargeOfferDownload : e.message,
   },
   RpcException(code: RpcErrorCode.notText) => S.fileNotTextOfferDownload,
+  RpcException(code: RpcErrorCode.terminalLocked) && final e => switch (rpcDataReason(e)) {
+    'idle' => S.terminalLockIdle,
+    'not_paired' => S.terminalNotPairedBody,
+    'too_many_attempts' => S.terminalLockTooManyAttempts,
+    'bad_proof' => S.terminalLockBadProof,
+    _ => S.terminalLockUnlockRequired,
+  },
+  RpcException(code: RpcErrorCode.terminalNotFound) => S.terminalErrorNotFound,
+  RpcException(code: RpcErrorCode.terminalFailed) && final e => switch (rpcDataReason(e)) {
+    'max_tabs' => S.terminalErrorMaxTabs,
+    'input_full' => S.terminalErrorInputFull,
+    _ => S.terminalErrorStart,
+  },
   RpcException(code: RpcErrorCode.fileOpFailed) && final e => switch (rpcDataReason(e)) {
     'in_use' => S.errorFileInUse,
     'read_only' => S.errorFileReadOnly,

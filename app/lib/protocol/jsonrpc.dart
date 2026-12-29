@@ -127,6 +127,9 @@ final class RpcResponse extends RpcMessage {
 String encodeRequest(Object id, String method, Json params) =>
     jsonEncode({'jsonrpc': jsonRpcVersion, 'id': id, 'method': method, 'params': params});
 
+String encodeNotification(String method, Json params) =>
+    jsonEncode({'jsonrpc': jsonRpcVersion, 'method': method, 'params': params});
+
 String encodeResult(Object id, Object? result) =>
     jsonEncode({'jsonrpc': jsonRpcVersion, 'id': id, 'result': result});
 
