@@ -16,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
+    private var fileTransferChannel: FileTransferChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,15 +37,27 @@ class MainActivity : FlutterActivity() {
         methodChannel = channel
         NotificationBridge.attach(channel)
         channel.setMethodCallHandler(::handleMethodCall)
+        fileTransferChannel = FileTransferChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onDestroy() {
+        fileTransferChannel?.dispose()
+        fileTransferChannel = null
         methodChannel?.let {
             it.setMethodCallHandler(null)
             NotificationBridge.detach(it)
         }
         methodChannel = null
         super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (fileTransferChannel?.onActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun handleTapIntent(intent: Intent?) {

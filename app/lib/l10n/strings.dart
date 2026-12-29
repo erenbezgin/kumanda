@@ -526,4 +526,137 @@ abstract final class S {
   static const notifTurnCompleted = 'Tur tamamlandı';
   static const notifTurnFailed = 'Tur hata ile bitti';
   static const notifAgentError = 'Agent hatası';
+
+  // -------------------------------------------------------------- files
+  static const filesTitle = 'Dosyalar';
+  static const filesWriteDisabledNote = 'Dosya değiştirme kapalı; yalnızca bilgisayardan açılabilir.';
+  static const filesTruncated = 'Liste uzun olduğu için kısaltıldı (ilk 2000 öğe).';
+  static const emptyFolder = 'Bu klasör boş.';
+  static const newFile = 'Yeni dosya';
+  static const newFolder = 'Yeni klasör';
+  static const fileNameLabel = 'Dosya adı';
+  static const folderNameLabel = 'Klasör adı';
+  static const create = 'Oluştur';
+  static const save = 'Kaydet';
+  static const saved = 'Kaydedildi.';
+  static const delete = 'Sil';
+  static const download = 'İndir';
+  static const upload = 'Yükle';
+  static const hiddenEntry = 'gizli';
+  static const linkEntry = 'bağlantı';
+  static const fileReadOnlyNote = 'Bu dosya doğrudan düzenlenemiyor; salt okunur açıldı.';
+  static const fileMixedEolNote =
+      'Bu dosyada karışık satır sonları (LF ve CRLF) var. Düzenlemek için birini seçin.';
+  static const chooseEol = 'Satır sonu seç';
+  static const chooseEolTitle = 'Satır sonu seçin';
+  static const chooseEolBody = 'Kaydederken tüm satır sonları seçtiğiniz biçime çevrilir.';
+  static const eolLf = 'LF';
+  static const eolCrlf = 'CRLF';
+  static const unsavedChangesTitle = 'Kaydedilmemiş değişiklikler';
+  static const unsavedChangesBody = 'Çıkarsanız yaptığınız değişiklikler kaybolacak.';
+  static const discardChanges = 'Değişiklikleri at';
+  static const deleteFileTitle = 'Dosyayı sil';
+  static const deleteFolderTitle = 'Klasörü sil';
+  static String deleteFileQuestion(String name) =>
+      '"$name" dosyası bilgisayarda Geri Dönüşüm Kutusu\'na gönderilsin mi?';
+  static String deleteFolderQuestion(String name, int? items) => items == null
+      ? '"$name" klasörü bilgisayarda Geri Dönüşüm Kutusu\'na gönderilsin mi?'
+      : '"$name" klasörü ($items öğe) bilgisayarda Geri Dönüşüm Kutusu\'na gönderilsin mi?';
+  static const deleteFolderTooManyItems =
+      "Bu klasörde 2000'den fazla öğe var; buradan silinemez.";
+  static const deletedToRecycleBin = "Geri Dönüşüm Kutusu'na gönderildi.";
+  static const fileConflictTitle = 'Bu dosya bilgisayarda değişti';
+  static const fileUploadExistsTitle = 'Bu adda bir dosya zaten var';
+  static String fileConflictBody({String? size, String? modifiedAt}) {
+    final info = [?size, ?modifiedAt].join(' · ');
+    return info.isEmpty
+        ? 'Bilgisayardaki dosya siz düzenlerken değişti. Ne yapmak istersiniz?'
+        : 'Bilgisayardaki dosya siz düzenlerken değişti ($info). Ne yapmak istersiniz?';
+  }
+
+  static String fileUploadExistsBody({String? size, String? modifiedAt}) {
+    final info = [?size, ?modifiedAt].join(' · ');
+    return info.isEmpty
+        ? 'Bilgisayarda bu adda bir dosya zaten var. Ne yapmak istersiniz?'
+        : 'Bilgisayarda bu adda bir dosya zaten var ($info). Ne yapmak istersiniz?';
+  }
+
+  static const conflictOpenRemote = 'Bilgisayardakini aç';
+  static const conflictWriteMine = 'Benimkini yaz';
+  static const encodingErrorTitle = 'Karakter kodlaması hatası';
+  static String encodingErrorBody(String encoding) =>
+      'Yazdığınız karakterlerden bazıları $encoding kodlamasıyla kaydedilemiyor. '
+      'UTF-8 olarak kaydedilsin mi?';
+  static const saveAsUtf8 = 'UTF-8 ile kaydet';
+  static const fileSearchTitle = 'Dosya ara';
+  static const searchHint = 'Aranacak metin';
+  static const searchInName = 'Ad';
+  static const searchInContent = 'İçerik';
+  static const searchCaseSensitive = 'Büyük/küçük harf duyarlı';
+  static const searchAction = 'Ara';
+  static const searchPromptEmpty = 'Aramak için 1–200 karakter arası bir metin girin.';
+  static const searchNoMatches = 'Eşleşme bulunamadı.';
+  static const searchTruncated = 'Arama sınırı nedeniyle sonuçlar kısaltıldı.';
+  static String searchTruncatedWithReason(String reason) => switch (reason) {
+    'max_matches' => 'Çok fazla sonuç var; yalnızca ilk 200 tanesi gösteriliyor.',
+    'max_files' => 'Klasör çok büyük; yalnızca bir kısmı arandı.',
+    'timeout' => 'Arama uzun sürdüğü için yarıda kesildi.',
+    'cancelled' => 'Arama iptal edildi.',
+    _ => 'Arama sınırı nedeniyle sonuçlar kısaltıldı ($reason).',
+  };
+  static const searchOpenFolderFirst = 'Arama yapmak için önce bir klasör açın.';
+  static String searchLine(int line) => 'Satır $line';
+  static const downloadingTitle = 'İndiriliyor';
+  static const uploadingTitle = 'Yükleniyor';
+  static const downloadRestarting = 'Dosya indirilirken değişti, baştan başlanıyor…';
+  static String downloadCompleted(String name) => 'İndirildi: $name';
+  static String uploadCompleted(String name) => 'Yüklendi: $name';
+  static const transferCancelled = 'Aktarım iptal edildi.';
+  static const transferFailedRestartLimit =
+      'Dosya indirme sırasında sürekli değiştiği için indirilemedi.';
+  static const transferSizeChanged =
+      'Dosya yükleme sırasında değiştiği için aktarım iptal edildi.';
+  static const transferUnexpectedEof = 'Aktarım beklenmedik şekilde erken bitti.';
+  static const fileTransferUnsupported =
+      'Dosya indir/yükle yalnızca Android cihazlarda desteklenir.';
+  static const fileTransferFailed = 'Dosya aktarımı başarısız oldu.';
+  static const fileTooLargeOfferDownload =
+      'Bu dosya düzenleyici için çok büyük. İndirerek açabilirsiniz.';
+  static const fileNotTextOfferDownload =
+      'Bu bir metin dosyası değil (ikili dosya). İndirerek açabilirsiniz.';
+  static const fileNameEmpty = 'Bir ad girin.';
+  static const fileNameTooLong = 'Ad en fazla 255 karakter olabilir.';
+  static const fileNameInvalidChars = 'Ad şu karakterleri içeremez: \\ / : < > " | ? *';
+  static const fileNameControlChars = 'Ad kontrol karakteri içeremez.';
+  static const fileNameDotOrSpace = 'Ad nokta veya boşlukla bitemez; "." ve ".." olamaz.';
+  static const errorFeatureSwitchedOff = 'Bu işlem kapalı; yalnızca bilgisayardan açılabilir.';
+  static const errorFeatureInsecure =
+      'Bu işlem yalnızca güvenli bağlantıda (Tailscale HTTPS veya USB) kullanılabilir.';
+  static const errorFeatureElevated =
+      'Köprü yönetici olarak çalıştığı için bu işlem kapalı.';
+  static const errorFileNotFound = 'Dosya veya klasör bulunamadı.';
+  static const errorFileExists = 'Bu adda bir dosya veya klasör zaten var.';
+  static const errorFileGone = 'Dosya bilgisayardan silinmiş veya taşınmış.';
+  static const errorFileInUse = 'Dosya bilgisayarda başka bir program tarafından kullanılıyor.';
+  static const errorFileReadOnly = 'Dosya salt okunur.';
+  static const errorFileAccessDenied = 'Erişim reddedildi.';
+  static const errorDiskFull = 'Bilgisayarda yeterli disk alanı yok.';
+  static const errorFileEncoding = 'Metin seçili karakter kodlamasıyla kaydedilemiyor.';
+  static const errorNoRecycleBin =
+      'Bu sürücüde Geri Dönüşüm Kutusu kullanılamıyor; kalıcı silinmemesi için işlem durduruldu.';
+  static const errorBadOffset = 'Aktarım sırası uyuşmadı.';
+  static const errorBadHash = 'Yüklenen dosyanın doğrulama özeti (SHA-256) uyuşmadı.';
+  static const errorFileBusy = 'Köprü meşgul; biraz sonra tekrar deneyin.';
+  static const errorFileIo = 'Dosya işlemi başarısız oldu.';
+  static String errorFileTooLarge(String size, String max) =>
+      'Dosya çok büyük ($size / en fazla $max).';
+  static String blockedReason(String reason) => switch (reason) {
+    'secret_file' => 'Gizli dosya (.env, anahtar, kimlik bilgisi)',
+    'git_internals' => 'Git iç dosyası (.git)',
+    'outside' => 'İzinli klasörlerin dışına çıkan bağlantı',
+    'temp' => 'Geçici klasör (TEMP)',
+    'bridge_files' => 'Köprü veya yapılandırma dosyası (korumalı)',
+    'hard_link' => 'Sert bağlantı korumalı ya da dış bir dosyayı gösteriyor',
+    _ => 'Erişim engellendi ($reason)',
+  };
 }

@@ -7,6 +7,7 @@ import '../notifications/notification_controller.dart';
 import '../notifications/notification_platform.dart';
 import '../protocol/bridge_client.dart';
 import '../protocol/pairing.dart';
+import '../ui/files/file_transfer.dart';
 import 'pairing_storage.dart';
 
 final bridgeClientProvider = Provider<BridgeClient>((ref) {
@@ -20,6 +21,10 @@ final notificationPlatformProvider = Provider<NotificationPlatform>((ref) {
   ref.onDispose(platform.dispose);
   return platform;
 });
+
+final fileTransferPlatformProvider = Provider<FileTransferPlatform>(
+  (ref) => const MethodChannelFileTransferPlatform(),
+);
 
 final notificationControllerProvider = Provider<NotificationController>((ref) {
   final controller = NotificationController(ref);

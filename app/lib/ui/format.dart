@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/strings.dart';
 import '../protocol/bridge_client.dart';
+import '../protocol/file_models.dart';
 import '../protocol/jsonrpc.dart';
 import '../protocol/models.dart';
 import '../state/bridge_store.dart';
@@ -62,6 +63,18 @@ String formatDuration(int milliseconds) {
   return seconds < 60 ? S.seconds(seconds) : S.minutesSeconds(seconds ~/ 60, seconds % 60);
 }
 
+String formatBytes(int? bytes) {
+  if (bytes == null) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1).replaceAll('.', ',')} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2).replaceAll('.', ',')} GB';
+}
+
 String prettyJson(Object? value) => const JsonEncoder.withIndent('  ').convert(value);
 
 /// The most telling part of a tool's input: the command, the new file content, the edit.
@@ -104,6 +117,41 @@ String errorText(Object error) => switch (error) {
   RpcException(code: RpcErrorCode.agentStartFailed, :final message) => S.errorAgentStart(message),
   RpcException(code: RpcErrorCode.ideNotAvailable, :final message) => S.errorIde(message),
   RpcException(code: RpcErrorCode.notARepository) => S.notARepository,
+  RpcException(code: RpcErrorCode.featureDisabled) && final e => switch (rpcDataReason(e)) {
+    'switched_off' => S.errorFeatureSwitchedOff,
+    'insecure_transport' => S.errorFeatureInsecure,
+    'elevated' => S.errorFeatureElevated,
+    _ => e.message.isEmpty ? S.errorFeatureSwitchedOff : e.message,
+  },
+  RpcException(code: RpcErrorCode.fileNotFound, :final message) =>
+    message.isEmpty ? S.errorFileNotFound : message,
+  RpcException(code: RpcErrorCode.fileChanged) && final e => switch (rpcDataReason(e)) {
+    'exists' => S.errorFileExists,
+    'gone' => S.errorFileGone,
+    _ => e.message.isEmpty ? S.fileConflictTitle : e.message,
+  },
+  RpcException(code: RpcErrorCode.fileBlocked) && final e => switch (rpcDataReason(e)) {
+    final reason? => S.blockedReason(reason),
+    null => e.message.isEmpty ? S.errorFileAccessDenied : e.message,
+  },
+  RpcException(code: RpcErrorCode.fileTooLarge) && final e => switch (rpcDataSizeLimit(e)) {
+    (size: final size?, max: final max?) => S.errorFileTooLarge(formatBytes(size), formatBytes(max)),
+    _ => e.message.isEmpty ? S.fileTooLargeOfferDownload : e.message,
+  },
+  RpcException(code: RpcErrorCode.notText) => S.fileNotTextOfferDownload,
+  RpcException(code: RpcErrorCode.fileOpFailed) && final e => switch (rpcDataReason(e)) {
+    'in_use' => S.errorFileInUse,
+    'read_only' => S.errorFileReadOnly,
+    'access_denied' => S.errorFileAccessDenied,
+    'disk_full' => S.errorDiskFull,
+    'encoding' => S.errorFileEncoding,
+    'no_recycle_bin' => S.errorNoRecycleBin,
+    'bad_offset' => S.errorBadOffset,
+    'bad_hash' => S.errorBadHash,
+    'busy' => S.errorFileBusy,
+    'io' => e.message.isEmpty ? S.errorFileIo : e.message,
+    _ => e.message.isEmpty ? S.errorFileIo : e.message,
+  },
   RpcException(:final message) => S.errorGeneric(message),
   _ => S.errorGeneric('$error'),
 };
