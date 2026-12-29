@@ -16,6 +16,7 @@ from pathlib import Path
 from tkinter import messagebox
 from typing import Any
 
+from kumanda_bridge import switch_admin, switches
 from kumanda_bridge.config import Config, ConfigError, load_config
 from kumanda_bridge.security import mask_token, pairing_url, read_token
 from kumanda_bridge.tailscale import TailscaleCli, TailscaleError, check_ready, find_tailscale
@@ -34,6 +35,7 @@ log = logging.getLogger("kumanda_desktop")
 
 _LOG_MAX_BYTES = 5 * 1024 * 1024
 _UI_POLL_MS = 100
+_SWITCH_POLL_MS = 2000
 
 
 class _TokenMaskFilter(logging.Filter):
@@ -127,10 +129,13 @@ class DesktopApp:
         self._tray = TrayController(
             lambda action: self._post_ui(lambda: self._handle_action(action)),
             is_autostart_enabled=self._autostart.is_enabled,
+            read_switches=self._read_switches,
         )
+        self._shown_switches = switches.Switches()
         self._status_win: StatusWindow | None = None
         self._folders_win: FoldersWindow | None = None
         self._qr_win: QrWindow | None = None
+        self._terminal_qr_win: QrWindow | None = None
         self._doctor_win: DoctorWindow | None = None
 
     def _load_config(self) -> Config:
@@ -191,6 +196,15 @@ class DesktopApp:
             fetch_pairing=self._fetch_pairing_url,
             post_ui=self._post_ui,
         )
+        self._terminal_qr_win = QrWindow(
+            root,
+            fetch_pairing=self._fetch_terminal_qr,
+            post_ui=self._post_ui,
+            title="kumanda — Terminal anahtarı",
+            intro="Uygulamada Terminal ekranını açıp bu QR kodu okutun.\n"
+            "Terminal anahtarını içerir; kimseyle paylaşmayın.",
+            describe=lambda _payload: "Terminal anahtarı (gizli)",
+        )
         self._doctor_win = DoctorWindow(root, on_run=self._start_doctor)
 
         # Sleep prevention defaults to False; apply on the persistent UI thread.
@@ -209,6 +223,7 @@ class DesktopApp:
         self._runner.request_start()
 
         root.after(_UI_POLL_MS, self._poll_queue)
+        root.after(_SWITCH_POLL_MS, self._poll_switches)
         try:
             root.mainloop()
         finally:
@@ -230,6 +245,16 @@ class DesktopApp:
                 log.exception("UI işlemi sırasında beklenmedik hata")
         if not self._closing and self._root is not None:
             self._root.after(_UI_POLL_MS, self._poll_queue)
+
+    def _poll_switches(self) -> None:
+        """The CLI can change a switch too; keep the menu and the tooltip honest."""
+        if self._closing or self._root is None:
+            return
+        current = self._read_switches()
+        if current != self._shown_switches:
+            self._shown_switches = current
+            self._tray.update()
+        self._root.after(_SWITCH_POLL_MS, self._poll_switches)
 
     def _on_bridge_state(self, snap: StateSnapshot) -> None:
         prefs = self._get_prefs()
@@ -262,6 +287,12 @@ class DesktopApp:
             self._toggle_autostart()
         elif action == "toggle_sleep":
             self._toggle_sleep()
+        elif action == "toggle_files_write":
+            self._toggle_switch(switch_admin.FILES_WRITE, "Telefondan dosya yazma")
+        elif action == "toggle_terminal":
+            self._toggle_switch(switch_admin.TERMINAL, "Telefondan terminal")
+        elif action == "terminal_qr" and self._terminal_qr_win is not None:
+            self._terminal_qr_win.show()
         elif action == "doctor" and self._doctor_win is not None:
             self._doctor_win.show()
         elif action == "quit":
@@ -315,6 +346,43 @@ class DesktopApp:
             except TailscaleError as e:
                 notice = f"Tailscale adresi alınamadı; QR yalnızca yerel adresi içeriyor.\n{e}"
         return pairing_url(config.host, config.port, token, tailscale_url=tailscale_url), notice
+
+    def _data_dir(self) -> Path:
+        return self._load_config().data_dir
+
+    def _read_switches(self) -> switches.Switches:
+        try:
+            return switches.load(self._data_dir())
+        except (ConfigError, OSError):
+            return switches.Switches()
+
+    def _fetch_terminal_qr(self) -> tuple[str | None, str | None]:
+        key = switches.read_terminal_key(self._data_dir())
+        if key is None:
+            return None, "Terminal anahtarı yok. 'Telefondan terminal'i kapatıp yeniden açın."
+        return switches.terminal_qr_payload(key), None
+
+    def _toggle_switch(self, target: str, title: str) -> None:
+        current = self._read_switches()
+        enabled = current.terminal if target == switch_admin.TERMINAL else current.files_write
+        try:
+            if enabled:
+                switch_admin.turn_off(self._data_dir(), target, by="desktop")
+            else:
+                agreed = messagebox.askyesno(
+                    title, f"{switch_admin.WARNINGS[target]}\n\nAçılsın mı?", icon="warning", default="no",
+                    parent=self._root,
+                )
+                if not agreed:
+                    return
+                switch_admin.turn_on(self._data_dir(), target, by="desktop")
+                if target == switch_admin.TERMINAL and self._terminal_qr_win is not None:
+                    self._terminal_qr_win.show()
+        except (ConfigError, OSError) as e:
+            messagebox.showerror(title, f"Ayar değiştirilemedi: {e}", parent=self._root)
+        finally:
+            self._shown_switches = self._read_switches()
+            self._tray.update()
 
     def _toggle_tailscale(self) -> None:
         cur = self._get_prefs()
@@ -426,7 +494,7 @@ class DesktopApp:
         if self._closing:
             return
         self._closing = True
-        for win in (self._qr_win, self._status_win, self._folders_win, self._doctor_win):
+        for win in (self._qr_win, self._terminal_qr_win, self._status_win, self._folders_win, self._doctor_win):
             if win is not None:
                 win.close()
         self._tray.stop()

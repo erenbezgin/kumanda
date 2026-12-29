@@ -6,7 +6,9 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from .state import BridgeState, STATE_COLORS, STATE_LABELS, StateSnapshot
+from kumanda_bridge.switches import Switches
+
+from .state import BridgeState, STATE_COLORS, StateSnapshot
 
 
 def create_icon_image(state: BridgeState, size: int = 64) -> Any:
@@ -35,9 +37,11 @@ class TrayController:
         post_action: Callable[[str], None],
         *,
         is_autostart_enabled: Callable[[], bool],
+        read_switches: Callable[[], Switches] = Switches,
     ):
         self._post_action = post_action
         self._is_autostart_enabled = is_autostart_enabled
+        self._read_switches = read_switches
         self._lock = threading.Lock()
         self._snapshot = StateSnapshot()
         self._tailscale_enabled = False
@@ -88,6 +92,22 @@ class TrayController:
                 checked=lambda _item: self._get_flag("sleep"),
             ),
             pystray.Menu.SEPARATOR,
+            item(
+                "Telefondan dosya yazma",
+                lambda _icon, _item: self._post_action("toggle_files_write"),
+                checked=lambda _item: self._switches().files_write,
+            ),
+            item(
+                "Telefondan terminal",
+                lambda _icon, _item: self._post_action("toggle_terminal"),
+                checked=lambda _item: self._switches().terminal,
+            ),
+            item(
+                "Terminal QR'ı göster",
+                lambda _icon, _item: self._post_action("terminal_qr"),
+                enabled=lambda _item: self._switches().terminal,
+            ),
+            pystray.Menu.SEPARATOR,
             item("Tanı", lambda _icon, _item: self._post_action("doctor")),
             pystray.Menu.SEPARATOR,
             item("Çık", lambda _icon, _item: self._post_action("quit")),
@@ -100,6 +120,15 @@ class TrayController:
     def _get_flag(self, which: str) -> bool:
         with self._lock:
             return self._tailscale_enabled if which == "tailscale" else self._prevent_sleep
+
+    def _switches(self) -> Switches:
+        try:
+            return self._read_switches()
+        except Exception:
+            return Switches()
+
+    def _title(self, snap: StateSnapshot) -> str:
+        return f"kumanda — {snap.label}" + (" · telefondan terminal AÇIK" if self._switches().terminal else "")
 
     def _safe_autostart_check(self) -> bool:
         try:
@@ -114,7 +143,7 @@ class TrayController:
         self._icon = pystray.Icon(
             "kumanda",
             icon=self._get_image(snap.state),
-            title=f"kumanda — {STATE_LABELS[snap.state]}",
+            title=self._title(snap),
             menu=self._build_menu(),
         )
         self._thread = threading.Thread(target=self._icon.run, name="pystray", daemon=True)
@@ -139,7 +168,7 @@ class TrayController:
             return
         try:
             self._icon.icon = self._get_image(snap.state)
-            self._icon.title = f"kumanda — {snap.label}"
+            self._icon.title = self._title(snap)
             self._icon.update_menu()
         except Exception:
             pass

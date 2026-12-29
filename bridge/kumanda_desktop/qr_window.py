@@ -54,11 +54,15 @@ class QrWindow:
         fetch_pairing: Callable[[], tuple[str | None, str | None]],
         post_ui: Callable[[Callable[[], None]], None],
         auto_close_seconds: int = QR_AUTO_CLOSE_SECONDS,
+        title: str = "kumanda — QR ile Eşleştir",
+        intro: str = "Telefon uygulamasından bu QR kodu okutun.\nErişim anahtarını içerir; kimseyle paylaşmayın.",
+        describe: Callable[[str], str] = mask_token,
     ):
         self._root = root
         self._fetch_pairing = fetch_pairing
         self._post_ui = post_ui
         self._auto_close_seconds = auto_close_seconds
+        self._title, self._intro, self._describe = title, intro, describe
         self._window: tk.Toplevel | None = None
         self._canvas: tk.Canvas | None = None
         self._addr_var = tk.StringVar(value="")
@@ -77,7 +81,7 @@ class QrWindow:
             return
 
         win = tk.Toplevel(self._root)
-        win.title("kumanda — QR ile Eşleştir")
+        win.title(self._title)
         win.resizable(False, False)
         win.protocol("WM_DELETE_WINDOW", self.close)
         self._window = win
@@ -87,7 +91,8 @@ class QrWindow:
 
         ttk.Label(
             frame,
-            text="Telefon uygulamasından bu QR kodu okutun.\nErişim anahtarını içerir; kimseyle paylaşmayın.",
+            text=self._intro,
+            wraplength=_CANVAS_SIZE + 40,
             justify="center",
         ).pack(pady=(0, 10))
 
@@ -151,8 +156,8 @@ class QrWindow:
             except Exception as e:
                 self._info_var.set(f"QR kod çizilemedi: {mask_token(str(e))}")
                 return
-        # Never show the raw token as copyable text; only display the masked address.
-        self._addr_var.set(mask_token(url))
+        # Never show the raw secret as copyable text; only what `describe` lets through.
+        self._addr_var.set(self._describe(url))
         self._info_var.set(notice or "")
 
     def _schedule_tick(self) -> None:
