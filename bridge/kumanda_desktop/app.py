@@ -207,7 +207,6 @@ class DesktopApp:
         )
         self._tray.start()
         self._runner.request_start()
-        self._check_legacy_task_async()
 
         root.after(_UI_POLL_MS, self._poll_queue)
         try:
@@ -383,6 +382,7 @@ class DesktopApp:
             "Eski başlatma görevi bulundu",
             "Görev Zamanlayıcı'da eski 'kumanda-bridge' oturum açılış görevi bulundu.\n\n"
             "Aynı anda iki köprü başlamaması için bu eski görev kaldırılsın mı?",
+            default="no",
             parent=self._root,
         )
         if not remove:
