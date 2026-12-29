@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import ipaddress
+import json
 import logging
 import os
 import signal
 import socket
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,7 +23,10 @@ INSTALL_AUTOSTART = "install-autostart"
 UNINSTALL_AUTOSTART = "uninstall-autostart"
 ROTATE_TOKEN = "rotate-token"
 DOCTOR = "doctor"
+SWITCH = "switch"
+AUDIT = "audit"
 LOG_FILE_MAX_BYTES = 5 * 1024 * 1024
+AUDIT_DEFAULT_LIMIT = 50
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -40,16 +45,29 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--rotate-token", action="store_true", help="yeni token üret (eşleşmiş cihazlar yeniden eşleşmeli)")
     parser.add_argument("--log-level", default="info", choices=["debug", "info", "warning", "error"])
     parser.add_argument("--log-file", type=Path, help="logları bu dosyaya yaz (pencere yokken kullanılır)")
-    parser.add_argument("--json", action="store_true", help="doctor çıktısını JSON olarak yaz")
+    parser.add_argument("--json", action="store_true", help="doctor veya audit çıktısını JSON olarak yaz")
+    parser.add_argument("--new-key", action="store_true",
+                        help="yeni terminal anahtarı üret (switch terminal on ile kullanılır)")
+    parser.add_argument("--limit", type=int, default=AUDIT_DEFAULT_LIMIT,
+                        help="audit çıktısındaki en fazla kayıt sayısı (varsayılan: 50)")
+    parser.add_argument("--action", help="audit kayıtlarını eyleme göre filtrele")
     parser.add_argument("--version", action="version", version=f"kumanda-bridge {__version__}")
     parser.add_argument(
-        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN, DOCTOR],
+        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN, DOCTOR, SWITCH, AUDIT],
         help="install-autostart / uninstall-autostart: Windows oturumu açılınca köprüyü pencere açmadan "
              "başlatan görevi kur ya da kaldır (verilen --config/--tailscale/--host/--port seçenekleriyle). "
-             "rotate-token: yeni token üret; eski token geçersiz olur, çalışan köprü bağlı cihazları keser. "
+             "rotate-token: yeni token üret ve terminal anahtarını sil; eski token geçersiz olur. "
+             "switch [files-write|terminal on|off [--new-key]]: PC anahtarlarını görüntüle veya değiştir. "
+             "audit [--limit N] [--action ACT] [--json]: denetim kayıtlarını göster. "
              "doctor: köprü, Tailscale, görev ve güç ayarlarını değiştirmeden kontrol et (--json ile JSON çıktı).",
     )
-    return parser.parse_args(argv)
+    parser.add_argument("command_args", nargs="*", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.command != SWITCH and args.command_args:
+        parser.error(f"beklenmeyen argümanlar: {' '.join(args.command_args)}")
+    if args.new_key and args.command != SWITCH:
+        parser.error("--new-key yalnızca 'switch terminal on' ile kullanılır.")
+    return args
 
 
 def _redirect_output(log_file: Path | None) -> None:
@@ -113,9 +131,191 @@ def _tailscale_url(config) -> str | None:  # type: ignore[no-untyped-def]
     return f"https://{status.dns_name}{port}/"
 
 
+def show_terminal_pairing(key: str, *, to_console: bool) -> None:
+    """Show the terminal pairing QR on the console only; never write the key to logs or plain text."""
+    from .switches import terminal_qr_payload
+
+    if not to_console:
+        log.info("Terminal anahtarı hazır (log dosyasına QR ve anahtar yazılmaz; konsolda 'switch terminal on').")
+        return
+    print("\nTerminal anahtarını eşleştirmek için telefonda QR kodu okutun. Anahtarı paylaşmayın.\n", flush=True)
+    payload = terminal_qr_payload(key)
+    try:
+        import qrcode
+
+        code = qrcode.QRCode(border=1)
+        code.add_data(payload)
+        code.make(fit=True)
+        code.print_ascii(out=sys.stdout, invert=True)
+    except Exception as e:
+        log.warning("Terminal QR kodu basılamadı (%s).", e)
+    print("Terminal anahtarı: kumanda-terminal:1:••••", flush=True)
+
+
+def _record_switch_audit(data_dir: Path, target: str, enabled: bool, *, new_key: bool | None = None) -> None:
+    from .store import Store
+
+    detail: dict[str, object] = {"switch": target, "enabled": enabled}
+    if new_key is not None:
+        detail["new_key"] = new_key
+    try:
+        store = Store(data_dir / "kumanda.db")
+        try:
+            store.add_audit("switch", "ok", connection="cli", detail=detail)
+        finally:
+            store.close()
+    except (OSError, sqlite3.Error) as e:
+        log.warning("Denetim kaydı yazılamadı: %s", e)
+
+
+def _switch(args: argparse.Namespace) -> int:
+    from . import switches
+    from .config import ConfigError, load_config
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as e:
+        log.error("%s", e)
+        return 2
+
+    cmd_args = list(args.command_args)
+    if not cmd_args:
+        if args.new_key:
+            print("Hata: --new-key yalnızca 'switch terminal on' ile kullanılır.", file=sys.stderr, flush=True)
+            return 2
+        current = switches.load(config.data_dir)
+        has_key = switches.read_terminal_key(config.data_dir) is not None
+        print(f"files-write: {'açık' if current.files_write else 'kapalı'}", flush=True)
+        print(f"terminal:    {'açık' if current.terminal else 'kapalı'} (anahtar: {'var' if has_key else 'yok'})",
+              flush=True)
+        return 0
+
+    if len(cmd_args) != 2 or cmd_args[0] not in ("files-write", "terminal") or cmd_args[1] not in ("on", "off"):
+        print(
+            "Kullanım: python -m kumanda_bridge switch [files-write on|off | terminal on|off [--new-key]]",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
+
+    target, state = cmd_args
+    if args.new_key and not (target == "terminal" and state == "on"):
+        print("Hata: --new-key yalnızca 'switch terminal on' ile kullanılır.", file=sys.stderr, flush=True)
+        return 2
+
+    if state == "off":
+        current = switches.load(config.data_dir)
+        updated = (
+            dataclasses.replace(current, files_write=False)
+            if target == "files-write"
+            else dataclasses.replace(current, terminal=False)
+        )
+        switches.save(config.data_dir, updated)
+        _record_switch_audit(config.data_dir, target, False)
+        print(f"{target}: kapalı", flush=True)
+        return 0
+
+    # Turning a switch on requires an interactive console and explicit "evet".
+    try:
+        interactive = sys.stdin is not None and bool(sys.stdin.isatty())
+    except (OSError, ValueError):
+        interactive = False
+    if not interactive:
+        print(
+            "Hata: anahtar açmak için etkileşimli bir konsol gerekir (stdin TTY değil).",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
+
+    if target == "files-write":
+        print(
+            "UYARI: Telefondan dosya yazma ve silme açılacak.\n"
+            "İzinli klasörlerde dosya değiştirebilmek (ör. package.json, .vscode/tasks.json, "
+            "agent kancaları) o projede kod çalıştırmaya çok yakındır.",
+            flush=True,
+        )
+    else:
+        print(
+            "UYARI: Telefondan terminal açılacak.\n"
+            "Terminal klasör sınırı tanımaz. İzinli klasörler yalnızca başlangıç yerini belirler; "
+            "buradaki komutlar bilgisayarda sizin yapabildiğiniz her şeyi yapabilir: her dosyayı "
+            "okur, siler, program kurar. Bilgisayar kilitliyken de çalışır.",
+            flush=True,
+        )
+
+    try:
+        answer = input("Devam etmek için 'evet' yazın: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nİptal edildi; anahtar değiştirilmedi.", file=sys.stderr, flush=True)
+        return 2
+    if answer.strip() != "evet":
+        print("İptal edildi; anahtar değiştirilmedi.", file=sys.stderr, flush=True)
+        return 2
+
+    current = switches.load(config.data_dir)
+    if target == "files-write":
+        switches.save(config.data_dir, dataclasses.replace(current, files_write=True))
+        _record_switch_audit(config.data_dir, target, True)
+        print("files-write: açık", flush=True)
+        return 0
+
+    key, created = switches.load_or_create_terminal_key(config.data_dir, rotate=args.new_key)
+    switches.save(config.data_dir, dataclasses.replace(current, terminal=True))
+    _record_switch_audit(config.data_dir, target, True, new_key=created)
+    print("terminal: açık", flush=True)
+    if created:
+        print("Yeni terminal anahtarı oluşturuldu." if args.new_key else "Terminal anahtarı oluşturuldu.", flush=True)
+    show_terminal_pairing(key, to_console=args.log_file is None)
+    return 0
+
+
+def _audit(args: argparse.Namespace) -> int:
+    from .config import ConfigError, load_config
+    from .store import Store
+
+    if args.limit <= 0:
+        print("Hata: --limit pozitif bir tam sayı olmalı.", file=sys.stderr, flush=True)
+        return 2
+    try:
+        config = load_config(args.config)
+    except ConfigError as e:
+        log.error("%s", e)
+        return 2
+
+    db_path = config.data_dir / "kumanda.db"
+    if not db_path.is_file():
+        print("[]" if args.json else "Henüz denetim kaydı yok.", flush=True)
+        return 0
+
+    store = Store(db_path)
+    try:
+        rows = store.list_audit(args.limit, action=args.action)
+    finally:
+        store.close()
+
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2), flush=True)
+        return 0
+    if not rows:
+        print("Denetim kaydı bulunamadı.", flush=True)
+        return 0
+    for row in reversed(rows):
+        parts = [row["ts"], row["result"], row["action"]]
+        if row["connection"]:
+            parts.append(f"conn={row['connection']}")
+        if row["path"]:
+            parts.append(row["path"])
+        if row["detail"]:
+            parts.append(json.dumps(row["detail"], ensure_ascii=False, separators=(",", ":")))
+        print("  ".join(parts), flush=True)
+    return 0
+
+
 def _rotate_token(args: argparse.Namespace) -> int:
     from .config import ConfigError, load_config
     from .security import load_or_create_token, pairing_url
+    from .switches import delete_terminal_key
 
     try:
         config = load_config(args.config)
@@ -125,8 +325,11 @@ def _rotate_token(args: argparse.Namespace) -> int:
     if args.host or args.port:
         config = dataclasses.replace(config, host=args.host or config.host, port=args.port or config.port)
     token, _ = load_or_create_token(config.data_dir, rotate=True)
+    key_deleted = delete_terminal_key(config.data_dir)
     print("Yeni token üretildi; eski token artık geçersiz. Çalışan bir köprü birkaç saniye içinde yeni token'a "
           "geçer ve bağlı cihazları keser. Telefonu yeniden eşleştirin.", flush=True)
+    if key_deleted:
+        print("Terminal anahtarı da silindi; terminali kullanmak için yeniden eşleştirin.", flush=True)
     tailscale_url = _tailscale_url(config) if args.tailscale else None
     show_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url),
                  to_console=args.log_file is None, qr=True, show_url=args.show_url)
@@ -223,6 +426,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.command == ROTATE_TOKEN:
         return _rotate_token(args)
+    if args.command == SWITCH:
+        return _switch(args)
+    if args.command == AUDIT:
+        return _audit(args)
     if args.command is not None:
         return _autostart(args)
 
@@ -290,8 +497,11 @@ def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, ts_manage
     from .server import Bridge, create_app
     from .sessions import SessionManager
     from .store import Store
+    from .switches import delete_terminal_key
 
     token, created = load_or_create_token(config.data_dir, rotate=args.rotate_token)
+    if args.rotate_token:
+        delete_terminal_key(config.data_dir)
     tailscale_url = ts_manager.https_url if ts_manager is not None else None
     if created or args.qr or args.show_url:
         show_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url),
