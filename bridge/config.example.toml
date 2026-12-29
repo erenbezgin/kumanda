@@ -99,6 +99,13 @@ never_auto_paths = []
 # Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).
 timeout_seconds = 600
 
+[files]
+# Telefondan dosyalar. Değiştirmeyi açıp kapatmak bu dosyadan YAPILMAZ: bilgisayarda
+# 'python -m kumanda_bridge switch files-write on' komutunu kullanın. Okuma, arama ve
+# indirme izinli klasörlerde her zaman açıktır. Buradaki yalnızca bir sınırdır.
+# İndirilebilecek ve yüklenebilecek en büyük dosya, MB (1-1024).
+max_transfer_mb = 100
+
 [terminal]
 # Telefondan terminal. Açıp kapatmak bu dosyadan YAPILMAZ: bilgisayarda
 # 'python -m kumanda_bridge switch terminal on' komutunu kullanın. Buradakiler yalnızca sınırlar.

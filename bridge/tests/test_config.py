@@ -404,3 +404,14 @@ def test_bad_terminal_settings_are_refused(terminal, match):
 def test_switch_keys_in_config_are_warned_about(raw, command, caplog):
     parse_config(raw)
     assert command in caplog.text
+
+
+def test_files_transfer_limit():
+    with EXAMPLE_CONFIG_PATH.open("rb") as f:
+        example = parse_config(tomllib.load(f), base_dir=EXAMPLE_CONFIG_PATH.parent)
+    assert parse_config({}).files_max_transfer_mb == 100 == example.files_max_transfer_mb
+    for value in (1, 1024):
+        assert parse_config({"files": {"max_transfer_mb": value}}).files_max_transfer_mb == value
+    for bad in (0, 1025, 1.5, "100", True):
+        with pytest.raises(ConfigError):
+            parse_config({"files": {"max_transfer_mb": bad}})

@@ -81,6 +81,8 @@ class Config:
     tailscale_allowed_logins: tuple[str, ...] = ()
     tailscale_verify_peer: bool = True
     tailscale_wait_seconds: float = 60.0
+    # [files]: limits only; whether file changes are allowed is a PC-side switch.
+    files_max_transfer_mb: int = 100
     # [terminal]: limits only; whether the terminal is on is a PC-side switch.
     terminal_shell: str = "powershell"
     terminal_idle_minutes: int = 10
@@ -429,6 +431,8 @@ def parse_config(
                 "'python -m kumanda_bridge switch %s on' komutunu kullanın.",
                 section, key, switch,
             )
+    files = _table(raw, "files")
+    max_transfer_mb = _ranged(files, "files", "max_transfer_mb", 100, 1, 1024)
     terminal = _table(raw, "terminal")
     shell = _string(terminal, "shell", "powershell")
     if shell not in TERMINAL_SHELLS:
@@ -469,6 +473,7 @@ def parse_config(
         tailscale_allowed_logins=tuple(logins),
         tailscale_verify_peer=ts_verify_peer,
         tailscale_wait_seconds=ts_wait,
+        files_max_transfer_mb=max_transfer_mb,
         terminal_shell=shell,
         terminal_idle_minutes=idle_minutes,
         terminal_max_tabs=max_tabs,
