@@ -290,6 +290,12 @@ def _rotate_token(args: argparse.Namespace) -> int:
     return 0
 
 
+def _not_a_frame(record: logging.LogRecord) -> bool:
+    """With --log-level debug the WebSocket library logs every frame: the token, file
+    text, terminal input and output. Those records are dropped."""
+    return not (record.levelno <= logging.DEBUG and str(record.msg).startswith(("< ", "> ")))
+
+
 def server_config(app: object, host: str, port: int, log_level: str):  # type: ignore[no-untyped-def]
     """uvicorn settings. proxy_headers is off: by default uvicorn believes
     X-Forwarded-For from 127.0.0.1 and replaces the client address with it,
@@ -297,8 +303,10 @@ def server_config(app: object, host: str, port: int, log_level: str):  # type: i
     TCP peer to find the process behind the connection."""
     import uvicorn
 
-    return uvicorn.Config(app, host=host, port=port, log_level=log_level, ws_max_size=4 * 1024 * 1024,
-                          proxy_headers=False)
+    config = uvicorn.Config(app, host=host, port=port, log_level=log_level, ws_max_size=4 * 1024 * 1024,
+                            proxy_headers=False)
+    logging.getLogger("uvicorn.error").addFilter(_not_a_frame)  # after Config set up logging
+    return config
 
 
 def _autostart(args: argparse.Namespace) -> int:
