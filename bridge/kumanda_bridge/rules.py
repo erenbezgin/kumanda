@@ -161,7 +161,7 @@ def modes_for(agent: str, max_mode: str) -> list[str]:
 # ------------------------------------------------------------------ paths
 
 _PATH_KEYS = ("file_path", "notebook_path", "path", "Path", "absolute_path", "filePath", "TargetFile", "target_file",
-              "AbsolutePath", "dir_path", "directory", "DirectoryPath", "SearchPath", "cwd", "Cwd")
+              "AbsolutePath", "dir_path", "directory", "DirectoryPath", "SearchPath", "cwd", "Cwd", "destination", "uri", "filename")
 
 SECRET_NAMES = (
     ".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
@@ -449,7 +449,9 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
 # --------------------------------------------------------------- verdict
 
 # The PC-only settings and keys in data_dir: a phone must not be able to approve a change.
-_SETTINGS_FILES = frozenset({"switches.json", "checks.json", "token", "terminal.key"})
+_SETTINGS_FILES = frozenset({"switches.json", "checks.json", "token", "terminal.key", "config.toml"})
+# These names mean nothing else, so a path that cannot be checked is refused too.
+_OWN_NAMES = re.compile(r"(?:^|[\\/])(?:switches\.json|checks\.json|terminal\.key)[ .]*(?::|$)", re.IGNORECASE)
 
 
 def refused(tool_call: Mapping[str, Any], cwd: str, rules: RuleSet = RuleSet()) -> Verdict | None:
@@ -460,6 +462,8 @@ def refused(tool_call: Mapping[str, Any], cwd: str, rules: RuleSet = RuleSet()) 
     for raw in tool_paths(tool_call):
         resolved = resolve_target(raw, cwd)
         if resolved is None:
+            if _OWN_NAMES.search(raw.strip().strip("\"'")):
+                return Verdict(False, NEVER_BRIDGE_FILES, deny=True)
             continue
         folder, name = os.path.split(resolved)
         if _windows_name(name) in _SETTINGS_FILES and folder in folders:
