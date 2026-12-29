@@ -1,0 +1,6 @@
+# Desktop tray app dependencies for kumanda on Windows.
+# For building the single-file installer exe, also install pyinstaller==6.22.3.
+-r requirements.txt
+
+pystray==0.19.5
+Pillow==13.0.0
