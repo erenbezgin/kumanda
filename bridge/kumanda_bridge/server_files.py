@@ -60,13 +60,14 @@ def handlers(client: ClientConnection) -> dict[str, Handler]:
         features.require_file_changes(peer)
 
     def require_connected() -> None:
-        """An upload must not be staged for a connection that has already been cleaned up."""
-        if conn_id not in features.connections:
+        """Nothing changes for a connection that is gone or signed in with an old token."""
+        if conn_id not in features.connections or not client.token_current():
             raise files.FileOperationFailed("io", "Bağlantı kapandı")
 
     async def change(work: Callable[[], Any]) -> Any:
         def checked() -> Any:
             require()  # again: the switch may have gone off while we waited for a thread
+            require_connected()  # or the client went away, or its token was rotated
             return work()
 
         return await features.disk(checked)

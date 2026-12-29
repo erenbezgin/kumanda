@@ -89,7 +89,11 @@ class Features:
         if text is None:
             return None
         text = text.rstrip("=")
-        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        try:
+            key = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        except ValueError:  # binascii.Error too
+            return None
+        return key if len(key) == switches.TERMINAL_KEY_BYTES else None
 
     def state(self) -> dict[str, Any]:
         """The ``features`` object of initialize and features/changed."""
@@ -179,9 +183,15 @@ class Features:
 
     async def check_switches(self, last: dict[str, Any]) -> dict[str, Any]:
         """One watcher step: end what was switched off and tell the clients."""
-        now = self.state()
-        if not now["terminal"]["enabled"] and (self.terminals.tab_count or last["terminal"]["enabled"]):
+        # Closing comes first and depends on the switch alone, not on the rest of state().
+        try:
+            enabled = self.switches().terminal
+        except Exception:
+            log.exception("switches could not be read; treating the terminal as off")
+            enabled = False
+        if not enabled and (self.terminals.tab_count or last["terminal"]["enabled"]):
             await self.terminals.close_all("switched_off")
+        now = self.state()
         if now != last:
             self.bridge.hub.broadcast(s.notification(s.N_FEATURES_CHANGED, {"features": now}))
         if not now["files"]["write"] and any(self.uploading.values()):

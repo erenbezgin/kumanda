@@ -67,7 +67,7 @@ def load(data_dir: Path) -> Switches:
             return Switches()
         raw = path.read_bytes().decode("utf-8")
         data = json.loads(raw)
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):  # "[[[[…" recurses
         return Switches()
     if not isinstance(data, dict) or not set(data).issubset(_VALID_SWITCH_KEYS):
         return Switches()
