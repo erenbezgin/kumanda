@@ -32,6 +32,8 @@ M_GIT_STATUS = "git/status"
 M_GIT_LOG = "git/log"
 M_GIT_DIFF = "git/diff"
 M_SET_APPROVAL_MODE = "session/set_approval_mode"
+M_VERIFICATION_RUN = "verification/run"
+M_PRESENCE_SET = "presence/set"
 # Files (SCHEMA.md §11)
 M_FILES_LIST = "files/list"
 M_FILES_STAT = "files/stat"
@@ -59,6 +61,7 @@ M_TERMINAL_CLOSE = "terminal/close"
 
 # ------------------------------------------------------- server notifications
 N_FEATURES_CHANGED = "features/changed"
+N_PRESENCE_CHANGED = "presence/changed"
 N_TERMINAL_OUTPUT = "terminal/output"
 N_TERMINAL_EXITED = "terminal/exited"
 N_TERMINAL_LOCKED = "terminal/locked"
@@ -77,6 +80,15 @@ PERMISSION_REQUESTED = "permission_requested"
 PERMISSION_RESOLVED = "permission_resolved"
 AGENT_ERROR = "agent_error"
 APPROVAL_MODE = "approval_mode"
+VERIFICATION = "verification"
+
+# ------------------------------------------------------- verification states
+VERIFICATION_RUNNING = "running"
+VERIFICATION_PASSED = "passed"
+VERIFICATION_FAILED = "failed"
+VERIFICATION_TIMEOUT = "timeout"
+VERIFICATION_CANCELLED = "cancelled"
+VERIFICATION_ERROR = "error"
 
 # ------------------------------------------------------------- session states
 STATE_IDLE = "idle"

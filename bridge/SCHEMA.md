@@ -63,7 +63,7 @@ her adreste aynıdır.
 |---|---|---|
 | `token` | string | **uzantı.** ACP'de kimlik doğrulama ayrı bir `authenticate` çağrısıdır. |
 | `lastSeq` | int \| null | İstemcinin gördüğü son `seq`. Bölüm 5'e bakın. |
-| `clientInfo` | object | Serbest; yalnızca loglanır. |
+| `clientInfo` | object | Serbest; yalnızca loglanır. Masaüstü ada istemcisi `kind: "island"` gönderir (`presence/set` için). |
 
 Cevap:
 
@@ -89,14 +89,16 @@ Cevap:
   "sessions": [
     {"sessionId": "sess_3f…", "agent": "claude", "cwd": "C:\\projeler\\app", "state": "idle",
      "createdAt": "2026-11-29T15:17:53.112Z", "closedAt": null, "closeReason": null,
-     "agentSessionId": "64836f99-…", "backend": "claude-code", "model": "sonnet", "effort": "high"}
+     "agentSessionId": "64836f99-…", "backend": "claude-code", "model": "sonnet", "effort": "high",
+     "verification": {"defined": false}}
   ],
   "latestSeq": 57,
   "replay": {"count": 16, "truncated": false},
   "pendingPermissions": 1,
   "permissionTimeoutSeconds": 600,
   "features": {"files": {"write": false, "maxEditBytes": 524288, "maxTransferBytes": 104857600, "chunkBytes": 262144},
-               "terminal": {"enabled": false, "paired": false, "idleSeconds": 600, "maxTabs": 4}}
+               "terminal": {"enabled": false, "paired": false, "idleSeconds": 600, "maxTabs": 4}},
+  "presence": {"atPc": false}
 }}
 ```
 
@@ -154,6 +156,8 @@ onay istekleri, ardından canlı akış.
 | `git/log` | `path`, `limit?` (1–200, varsayılan 50), `skip?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `git/diff` | `path`, `commit?`, `file?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `session/set_approval_mode` | `sessionId`, `mode`, `duration?` | `{mode, duration, expiresAt}` | `-32002`, `-32602` | uzantı, bölüm 3.2 |
+| `verification/run` | `sessionId` | `{state, command, exitCode, durationMs, tail}` | `-32002`, `-32003`, `-32602` | uzantı |
+| `presence/set` | `atPc`: bool | `{atPc}` | `-32600`, `-32602` | uzantı |
 | `files/*` | bölüm 11 | | | uzantı |
 | `terminal/*` | bölüm 12 | | | uzantı |
 
@@ -209,6 +213,15 @@ Ayrıntılar:
   değilse `-32005`. Köprü IDE'nin kendi exe'sini klasör tek argüman olacak şekilde,
   shell ve `.cmd` sarmalayıcısı olmadan, ayrık süreç olarak başlatır (köprü kapansa da
   IDE açık kalır). IDE başlatılamazsa da `-32005`.
+- **`verification/run`**: yalnızca PC'de tanımlı kontrol komutunu (`<data_dir>/checks.json`,
+  `python -m kumanda_bridge check set`) yeniden çalıştırır; istemciden komut metni almaz.
+  Tanımlı komut yoksa `-32602`, açık prompt sürüyorsa `-32003`. `session/list` ve
+  `initialize.sessions` her oturum için `verification: {defined: bool}` taşır.
+- **`presence/set`**: yalnızca `initialize.clientInfo.kind == "island"`, TCP eş adresi
+  loopback ve Tailscale portu/başlıkları dışındaki bağlantılardan kabul edilir (aksi `-32600`).
+  Bellekte tutulur, son yenilemeden 60 sn sonra veya bağlantı kopunca `false` olur. Her
+  istemci `presence/changed` bildirimi (`{atPc}`) alır. Onayları hiçbir zaman onaylamaz,
+  reddetmez veya gizlemez; ayrıntılar `bridge/ADA.md`.
 
 ### 3.1 Git (salt okunur, uzantı)
 
@@ -357,6 +370,7 @@ SQLite'a yazılır.
 | `permission_resolved` | `permissionId`, `toolCallId`, `optionId`, `decidedBy`, `note?`, `reason?` | uzantı |
 | `agent_error` | `message` | uzantı |
 | `approval_mode` | `mode`, `duration`, `expiresAt`, `reason`: `client`, `turn_end`, `expired` | uzantı |
+| `verification` | `state: "running" \| "passed" \| "failed" \| "timeout" \| "cancelled" \| "error"`, `command`, `exitCode`, `durationMs`, `tail` | uzantı |
 
 ᵘ = ACP yapısına eklenmiş uzantı alanı.
 
@@ -365,6 +379,16 @@ SQLite'a yazılır.
 - **`parentToolCallId`**: olay bir alt-agent'ın (Task aracı) içinden geliyorsa onu
   başlatan araç çağrısı.
 - 20.000 karakteri aşan metinler kısaltılır ve sonuna `…[truncated N chars]` eklenir.
+- **`verification`** (**Kanıtlı Bitti**): `turn_end` (`status: "completed"`) sonrasında,
+  turn içinde dosya değiştiren veya komut çalıştıran bir `tool_call` (`edit`, `delete`,
+  `move`, `execute`, `other`) olduysa ve oturum `cwd`'si tanımlı bir kökün içindeyse
+  (en uzun eşleşme) köprü o kökün komutunu `cmd.exe /d /s /c` ile penceresiz, stdin
+  kapalı, `ProcessTree(breakaway=False)` içinde ve `KUMANDA_*` ortam değişkenleri
+  temizlenmiş olarak bir kez çalıştırır. Varsayılan zaman aşımı 600 sn (10–3600). Çıktı
+  son 64 KB'lik tamponda tutulur, asla loglanmaz; `tail` son 40 satır ve en fazla 4 KB
+  geçerli metindir. Yalnızca `exitCode == 0` `passed` olur. Kök başına aynı anda tek
+  kontrol çalışır; yeni prompt, oturum kapanışı veya köprü kapanışı süren kontrolü
+  durdurur (`cancelled`). Agent durumu sonucu değiştirmez, sonuç agent'a geri verilmez.
 
 **`turn_end`**: her prompt'un sonunda tek bir kez gelir.
 

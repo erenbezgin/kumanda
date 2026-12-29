@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from . import checks
+from . import rules
 from . import schema as s
 from .agents import ANTIGRAVITY, CLAUDE, CODEX_CLI, DEFAULT_BACKEND, GEMINI_CLI, AgentRegistry, Backend
 from .config import Config, resolve_session_cwd
 from .errors import AgentStartError, InvalidSessionOption, SessionNotFound
 from .hub import Hub
-from . import rules
 from .permissions import BY_BRIDGE_RESTART, BY_SESSION_CLOSED, PermissionBroker
 from .store import Store
 
@@ -118,6 +119,7 @@ class SessionManager:
         cli_path: str | None,
         session_factory: SessionFactory = agent_session_factory,
         registry: AgentRegistry | None = None,
+        check_runner: checks.CheckRunner = checks.run_check,
     ):
         self.config = config
         self.store = store
@@ -131,18 +133,26 @@ class SessionManager:
             config.never_auto_paths,
             protected_paths=rules.protected_paths_for_config(config),
         )
+        self.verifier = checks.VerificationManager(self.emit, runner=check_runner)
         self._factory = session_factory
         self._sessions: dict[str, AgentSession] = {}
         self._modes: dict[str, ApprovalMode] = {}
         self._mode_timers: dict[str, asyncio.TimerHandle] = {}
+        self._turn_mutated: set[str] = set()
+        self._turn_status: dict[str, str | None] = {}
 
     # --------------------------------------------------------------- events
 
     def emit(self, session_id: str, update: Mapping[str, Any]) -> dict[str, Any]:
         """Persist one session/update (assigning its seq) and send it to every client."""
+        kind = update["sessionUpdate"]
+        if kind == s.TOOL_CALL and update.get("kind") in checks.MUTATING_TOOL_KINDS:
+            self._turn_mutated.add(session_id)
+        elif kind == s.TURN_END:
+            self._turn_status[session_id] = update.get("status")
         message = s.session_update(session_id, update)
         params = message["params"]
-        params["seq"] = self.store.append_event(session_id, update["sessionUpdate"], params["ts"], message)
+        params["seq"] = self.store.append_event(session_id, kind, params["ts"], message)
         self.hub.broadcast(message)
         return message
 
@@ -167,7 +177,7 @@ class SessionManager:
     # ------------------------------------------------------------- queries
 
     @staticmethod
-    def _info(row: Mapping[str, Any]) -> dict[str, Any]:
+    def _info(row: Mapping[str, Any], *, defined_checks: Mapping[str, checks.Check] | None = None) -> dict[str, Any]:
         return {
             "sessionId": row["id"],
             "agent": row["agent"],
@@ -185,10 +195,14 @@ class SessionManager:
                 "duration": row.get("approval_duration"),
                 "expiresAt": row.get("approval_expires_at"),
             },
+            "verification": {
+                "defined": bool(defined_checks and checks.match_root(row["cwd"], defined_checks) is not None),
+            },
         }
 
     def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
-        return [self._info(r) for r in self.store.list_sessions(limit)]
+        defined = checks.load(self.config.data_dir)
+        return [self._info(r, defined_checks=defined) for r in self.store.list_sessions(limit)]
 
     def history(self, session_id: str, before_seq: int | None, limit: int) -> tuple[list[dict[str, Any]], bool]:
         """Stored ``session/update`` params of one session (open or closed), oldest first."""
@@ -263,22 +277,56 @@ class SessionManager:
     def _on_runner_exit(self, session_id: str) -> None:
         # Runner ended without session/close (CLI crashed or exited).
         if self._sessions.pop(session_id, None) is not None:
+            self.verifier.trigger_cancel(session_id)
+            self._turn_mutated.discard(session_id)
+            self._turn_status.pop(session_id, None)
             self._mark_closed(session_id, CLOSED_AGENT_EXITED)
 
     def prompt(self, session_id: str, text: str) -> asyncio.Future[dict[str, Any]]:
         session = self._get(session_id)
         future = session.submit_prompt(text)  # raises SessionBusy / SessionClosed
+        self.verifier.trigger_cancel(session_id)
+        self._turn_mutated.discard(session_id)
+        self._turn_status.pop(session_id, None)
         self.emit(session_id, {"sessionUpdate": s.USER_MESSAGE_CHUNK, "content": s.text_content(text)})
         self._set_state(session_id, s.STATE_RUNNING)
-        future.add_done_callback(lambda _f: self._after_turn(session_id))
+        future.add_done_callback(lambda f: self._after_turn(session_id, f))
         return future
 
-    def _after_turn(self, session_id: str) -> None:
+    def _after_turn(self, session_id: str, future: asyncio.Future[dict[str, Any]]) -> None:
+        status = self._turn_status.pop(session_id, None)
+        if status is None and not future.cancelled() and future.exception() is None:
+            result = future.result()
+            if isinstance(result, Mapping):
+                status = result.get("status")
+        mutated = session_id in self._turn_mutated
+        self._turn_mutated.discard(session_id)
         session = self._sessions.get(session_id)
         if session is not None and not (session.closing or session.closed):
             if self._modes.get(session_id, ApprovalMode()).duration == DURATION_TURN:
                 self._apply_mode(session_id, ApprovalMode(), reason="turn_end")
             self._set_state(session_id, s.STATE_IDLE)
+            if status == s.STATUS_COMPLETED and mutated:
+                record = self.store.get_session(session_id)
+                if record is not None:
+                    check = checks.match_root(record["cwd"], checks.load(self.config.data_dir))
+                    if check is not None:
+                        self.verifier.start(session_id, check)
+
+    async def run_verification(self, session_id: str) -> checks.CheckOutcome:
+        """Re-run the PC-defined check command for an open session; never accepts client commands."""
+        session = self._get(session_id)
+        if session.busy:
+            from .errors import SessionBusy
+
+            raise SessionBusy(session_id)
+        record = self.store.get_session(session_id)
+        if record is None:
+            raise SessionNotFound(session_id)
+        check = checks.match_root(record["cwd"], checks.load(self.config.data_dir))
+        if check is None:
+            raise ValueError("bu proje klasörü için tanımlı kontrol komutu yok")
+        return await self.verifier.run(session_id, check)
 
     # ------------------------------------------------------ approval modes
 
@@ -370,11 +418,15 @@ class SessionManager:
             if self.store.get_session(session_id) is None:
                 raise SessionNotFound(session_id)
             return  # already closed
+        await self.verifier.cancel(session_id)
         await session.close()
+        self._turn_mutated.discard(session_id)
+        self._turn_status.pop(session_id, None)
         self._mark_closed(session_id, reason)
         log.info("session %s closed (%s)", session_id, reason)
 
     async def close_all(self, reason: str = CLOSED_BRIDGE_SHUTDOWN) -> None:
+        await self.verifier.cancel_all()
         for session_id in list(self._sessions):
             with suppress(Exception):
                 await self.close(session_id, reason)

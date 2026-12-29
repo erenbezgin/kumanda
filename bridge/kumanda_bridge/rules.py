@@ -355,9 +355,9 @@ COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
                          r"|\b(?:set|new|remove|rename|clear)-itemproperty\b"),
         (NEVER_SHUTDOWN, r"\bshutdown\b|\b(?:restart|stop)-computer\b|\blogoff\b|\bpowrprof\b|\bsuspend-bitlocker\b"),
         (NEVER_ENCODED, r"\b(?:powershell|pwsh)(?:\.exe)?\b[^|;&\n]*\s-(?:e|ec|en\w*)\b"),
-        # Bridge switches and token rotation: never let an agent flip PC-only switches or rotate tokens.
-        (NEVER_BRIDGE_FILES, r"\bkumanda_bridge\b.*\b(?:switch|switches|rotate-token)\b"),
-        (NEVER_BRIDGE_FILES, r"\bkumanda(?:\.exe)?\b.*--bridge\b.*\b(?:switch|rotate-token)\b"),
+        # Bridge switches, token rotation and verification checks: never let an agent change PC-only settings.
+        (NEVER_BRIDGE_FILES, r"\bkumanda_bridge\b.*\b(?:switch|switches|rotate-token|check\b[^|;&\n]*\b(?:set|remove))\b"),
+        (NEVER_BRIDGE_FILES, r"\bkumanda(?:\.exe)?\b.*--bridge\b.*\b(?:switch|rotate-token|check\b[^|;&\n]*\b(?:set|remove))\b"),
     )
 )
 _DOWNLOAD = re.compile(r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin"

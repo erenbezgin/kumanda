@@ -24,6 +24,7 @@ ROTATE_TOKEN = "rotate-token"
 DOCTOR = "doctor"
 SWITCH = "switch"
 AUDIT = "audit"
+CHECK = "check"
 LOG_FILE_MAX_BYTES = 5 * 1024 * 1024
 AUDIT_DEFAULT_LIMIT = 50
 
@@ -50,22 +51,27 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--limit", type=int, default=AUDIT_DEFAULT_LIMIT,
                         help="audit çıktısındaki en fazla kayıt sayısı (varsayılan: 50)")
     parser.add_argument("--action", help="audit kayıtlarını eyleme göre filtrele")
+    parser.add_argument("--timeout", type=int,
+                        help="kontrol komutu zaman aşımı (saniye, 10-3600; varsayılan: 600)")
     parser.add_argument("--version", action="version", version=f"kumanda-bridge {__version__}")
     parser.add_argument(
-        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN, DOCTOR, SWITCH, AUDIT],
+        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN, DOCTOR, SWITCH, AUDIT, CHECK],
         help="install-autostart / uninstall-autostart: Windows oturumu açılınca köprüyü pencere açmadan "
              "başlatan görevi kur ya da kaldır (verilen --config/--tailscale/--host/--port seçenekleriyle). "
              "rotate-token: yeni token üret ve terminal anahtarını sil; eski token geçersiz olur. "
              "switch [files-write|terminal on|off [--new-key]]: PC anahtarlarını görüntüle veya değiştir. "
+             "check [set <klasör> <komut> [--timeout N] | remove <klasör>]: turn sonu kontrol komutlarını yönet. "
              "audit [--limit N] [--action ACT] [--json]: denetim kayıtlarını göster. "
              "doctor: köprü, Tailscale, görev ve güç ayarlarını değiştirmeden kontrol et (--json ile JSON çıktı).",
     )
     parser.add_argument("command_args", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.command != SWITCH and args.command_args:
+    if args.command not in (SWITCH, CHECK) and args.command_args:
         parser.error(f"beklenmeyen argümanlar: {' '.join(args.command_args)}")
     if args.new_key and args.command != SWITCH:
         parser.error("--new-key yalnızca 'switch terminal on' ile kullanılır.")
+    if args.timeout is not None and args.command != CHECK:
+        parser.error("--timeout yalnızca 'check set' ile kullanılır.")
     return args
 
 
@@ -221,6 +227,93 @@ def _switch(args: argparse.Namespace) -> int:
     if created:
         print("Yeni terminal anahtarı oluşturuldu." if args.new_key else "Terminal anahtarı oluşturuldu.", flush=True)
     show_terminal_pairing(key, to_console=args.log_file is None)
+    return 0
+
+
+def _check(args: argparse.Namespace) -> int:
+    from . import check_admin, checks
+    from .config import ConfigError, PathNotAllowed, load_config, resolve_session_cwd
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as e:
+        log.error("%s", e)
+        return 2
+
+    cmd_args = list(args.command_args)
+    if not cmd_args:
+        if args.timeout is not None:
+            print("Hata: --timeout yalnızca 'check set' ile kullanılır.", file=sys.stderr, flush=True)
+            return 2
+        defined = checks.load(config.data_dir)
+        if not defined:
+            print("Tanımlı kontrol komutu yok.", flush=True)
+            return 0
+        for root, entry in defined.items():
+            print(f"{root} ({entry.timeout_seconds} sn): {entry.command}", flush=True)
+        return 0
+
+    sub = cmd_args[0]
+    if sub == "remove" and len(cmd_args) == 2:
+        if args.timeout is not None:
+            print("Hata: --timeout yalnızca 'check set' ile kullanılır.", file=sys.stderr, flush=True)
+            return 2
+        removed = check_admin.remove_check(config.data_dir, cmd_args[1], by="cli")
+        if removed is None:
+            print(f"Hata: bu klasör için kontrol komutu bulunamadı: {cmd_args[1]}", file=sys.stderr, flush=True)
+            return 2
+        print(f"Kontrol komutu kaldırıldı: {removed}", flush=True)
+        return 0
+
+    if sub != "set" or len(cmd_args) != 3:
+        print(
+            "Kullanım: python -m kumanda_bridge check [set <klasör> <komut> [--timeout N] | remove <klasör>]",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
+
+    folder, command = cmd_args[1], cmd_args[2]
+    timeout = checks.DEFAULT_TIMEOUT_SECONDS if args.timeout is None else args.timeout
+    try:
+        real_root = resolve_session_cwd(folder, config.allowed_roots)
+        validated_command = checks.validate_command(command)
+        validated_timeout = checks.validate_timeout(timeout)
+    except (PathNotAllowed, ValueError) as e:
+        print(f"Hata: {e}", file=sys.stderr, flush=True)
+        return 2
+
+    try:
+        interactive = sys.stdin is not None and bool(sys.stdin.isatty())
+    except (OSError, ValueError):
+        interactive = False
+    if not interactive:
+        print(
+            "Hata: kontrol komutu tanımlamak için etkileşimli bir konsol gerekir (stdin TTY değil).",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
+
+    print(f"UYARI: {check_admin.warning_text(real_root, validated_command, validated_timeout)}", flush=True)
+    try:
+        answer = input("Devam etmek için 'evet' yazın: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nİptal edildi; kontrol komutu değiştirilmedi.", file=sys.stderr, flush=True)
+        return 2
+    if answer.strip() != "evet":
+        print("İptal edildi; kontrol komutu değiştirilmedi.", file=sys.stderr, flush=True)
+        return 2
+
+    check_admin.set_check(
+        config.data_dir,
+        real_root,
+        validated_command,
+        allowed_roots=config.allowed_roots,
+        timeout_seconds=validated_timeout,
+        by="cli",
+    )
+    print(f"Kontrol komutu kaydedildi: {real_root} ({validated_timeout} sn)", flush=True)
     return 0
 
 
@@ -390,6 +483,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _rotate_token(args)
     if args.command == SWITCH:
         return _switch(args)
+    if args.command == CHECK:
+        return _check(args)
     if args.command == AUDIT:
         return _audit(args)
     if args.command is not None:
