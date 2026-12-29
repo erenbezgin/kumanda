@@ -79,14 +79,14 @@ if os.name == "nt":
     def _win_error() -> OSError:
         return ctypes.WinError(ctypes.get_last_error())
 
-    def _create_kill_on_close_job(pid: int) -> int:
+    def _create_kill_on_close_job(pid: int, breakaway: bool) -> int:
         job = _k32.CreateJobObjectW(None, None)
         if not job:
             raise _win_error()
         try:
             info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-            info.BasicLimitInformation.LimitFlags = (
-                _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | _JOB_OBJECT_LIMIT_BREAKAWAY_OK
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | (
+                _JOB_OBJECT_LIMIT_BREAKAWAY_OK if breakaway else 0
             )
             if not _k32.SetInformationJobObject(
                 job, _JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)
@@ -143,14 +143,18 @@ def kill_tree_fallback(pid: int) -> None:
 
 
 class ProcessTree:
-    """Owns the lifetime of one agent process and its descendants."""
+    """Owns the lifetime of one agent process and its descendants.
 
-    def __init__(self, pid: int, *, use_job: bool = True):
+    With ``breakaway=False`` a child cannot leave the job even if it asks to
+    (CREATE_BREAKAWAY_FROM_JOB fails); used for terminals.
+    """
+
+    def __init__(self, pid: int, *, use_job: bool = True, breakaway: bool = True):
         self.pid = pid
         self._job: int | None = None
         if use_job and os.name == "nt":
             try:
-                self._job = _create_kill_on_close_job(pid)
+                self._job = _create_kill_on_close_job(pid, breakaway)
             except OSError as e:
                 log.warning("pid %s Job Object'e atanamadı (%s); taskkill /T kullanılacak", pid, e)
 

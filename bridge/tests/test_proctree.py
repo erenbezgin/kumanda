@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from kumanda_bridge.proctree import ProcessTree, is_process_alive
+from kumanda_bridge.proctree import ProcessTree, is_process_alive, kill_tree_fallback
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows job objects")
 
@@ -84,3 +84,38 @@ def test_fallback_without_job_uses_taskkill_tree():
         assert wait_dead(child_pid)
     finally:
         parent.kill()
+
+
+# Waits for a line, then tries to start a grandchild outside the job.
+BREAKAWAY_SCRIPT = (
+    "import subprocess, sys, time\n"
+    "sys.stdin.readline()\n"
+    "try:\n"
+    "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'],\n"
+    "                             creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB,\n"
+    "                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+    "    print(child.pid, flush=True)\n"
+    "except OSError:\n"
+    "    print(0, flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+@pytest.mark.parametrize("breakaway", [True, False])
+def test_breakaway_is_allowed_only_when_asked(breakaway):
+    parent = subprocess.Popen(
+        [PYTHON, "-c", BREAKAWAY_SCRIPT], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    tree = ProcessTree(parent.pid) if breakaway else ProcessTree(parent.pid, breakaway=False)
+    child_pid = 0
+    try:
+        assert tree.has_job
+        child_pid = start_child(parent)
+        # The default is unchanged: a child that asks to may leave the job.
+        assert bool(child_pid) is breakaway
+    finally:
+        tree.kill()
+        parent.kill()
+        parent.wait(timeout=10)
+        if child_pid:
+            kill_tree_fallback(child_pid)  # it left the job, so end it by pid
