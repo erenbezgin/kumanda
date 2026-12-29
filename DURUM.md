@@ -1,5 +1,7 @@
 # DURUM: gece/kumanda-v1
 
+> Son durum (30 Aralık): güncel özet [SABAH.md](SABAH.md) dosyasında. Aşağıdaki B, C, D ve E satırları eski.
+
 Başlangıç (`main` + `feat/notifications`): köprü 449 test, uygulama 163 test geçti; `flutter analyze` temiz.
 
 | İş | Durum |
