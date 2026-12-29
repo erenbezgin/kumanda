@@ -20,6 +20,7 @@ log = logging.getLogger("kumanda_bridge")
 INSTALL_AUTOSTART = "install-autostart"
 UNINSTALL_AUTOSTART = "uninstall-autostart"
 ROTATE_TOKEN = "rotate-token"
+DOCTOR = "doctor"
 LOG_FILE_MAX_BYTES = 5 * 1024 * 1024
 
 
@@ -39,12 +40,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--rotate-token", action="store_true", help="yeni token üret (eşleşmiş cihazlar yeniden eşleşmeli)")
     parser.add_argument("--log-level", default="info", choices=["debug", "info", "warning", "error"])
     parser.add_argument("--log-file", type=Path, help="logları bu dosyaya yaz (pencere yokken kullanılır)")
+    parser.add_argument("--json", action="store_true", help="doctor çıktısını JSON olarak yaz")
     parser.add_argument("--version", action="version", version=f"kumanda-bridge {__version__}")
     parser.add_argument(
-        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN],
+        "command", nargs="?", choices=[INSTALL_AUTOSTART, UNINSTALL_AUTOSTART, ROTATE_TOKEN, DOCTOR],
         help="install-autostart / uninstall-autostart: Windows oturumu açılınca köprüyü pencere açmadan "
              "başlatan görevi kur ya da kaldır (verilen --config/--tailscale/--host/--port seçenekleriyle). "
-             "rotate-token: yeni token üret; eski token geçersiz olur, çalışan köprü bağlı cihazları keser.",
+             "rotate-token: yeni token üret; eski token geçersiz olur, çalışan köprü bağlı cihazları keser. "
+             "doctor: köprü, Tailscale, görev ve güç ayarlarını değiştirmeden kontrol et (--json ile JSON çıktı).",
     )
     return parser.parse_args(argv)
 
@@ -181,6 +184,18 @@ def _autostart(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doctor(args: argparse.Namespace) -> int:
+    from .doctor import format_json, format_text, has_errors, run_doctor
+
+    checks = run_doctor(
+        config_path=args.config,
+        host_override=args.host,
+        port_override=args.port,
+    )
+    print(format_json(checks) if args.json else format_text(checks), flush=True)
+    return 1 if has_errors(checks) else 0
+
+
 def _interrupt(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
@@ -199,6 +214,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except (AttributeError, ValueError):
             pass
+    if args.command == DOCTOR:
+        return _doctor(args)
     logging.basicConfig(
         level=args.log_level.upper(),
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
@@ -213,7 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .config import ConfigError, find_cli_path, load_config
     from .identity import TailscaleGuard
     from .peer import service_peer_check
-    from .tailscale import ServeHandle, TailscaleCli, TailscaleError, find_tailscale, setup_serve
+    from .tailscale import TailscaleError, TailscaleManager
 
     try:
         config = load_config(args.config)
@@ -225,31 +242,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     sockets: list[socket.socket] = []
-    handle: ServeHandle | None = None
+    ts_manager: TailscaleManager | None = None
     guard: TailscaleGuard | None = None
     try:
         sockets.append(bind(config.host, config.port))
         if args.tailscale:
             # Bound before tailscale serve points at it, so a busy port fails first.
+            # The guard starts fail-closed and opens only once setup_serve succeeds
+            # and allowed logins are known.
             sockets.append(bind("127.0.0.1", config.tailscale_local_port))
-            cli = TailscaleCli(find_tailscale(config.tailscale_cli_path))
-            handle = setup_serve(cli, https_port=config.tailscale_https_port,
-                                 local_port=config.tailscale_local_port, wait_seconds=config.tailscale_wait_seconds)
-            logins = config.tailscale_allowed_logins or ((handle.login,) if handle.login else ())
-            if not logins:
-                raise TailscaleError(
-                    "Bu bilgisayar bir kişiye değil, etiketli (tagged) bir Tailscale cihazına ait; kimin "
-                    "bağlanabileceği bilinmiyor.\n"
-                    'Düzeltme: config.toml\'da [tailscale] allowed_logins = ["ben@gmail.com"] gibi hesabınızı yazın.'
-                )
             peer_check = service_peer_check() if config.tailscale_verify_peer and os.name == "nt" else None
             if peer_check is None:
                 log.warning("tailscale.verify_peer kapalı: Tailscale portuna bu bilgisayardaki her program bağlanabilir.")
-            guard = TailscaleGuard.create(config.tailscale_local_port, logins, peer_check)
-            host = handle.https_url.split("://", 1)[1].rstrip("/")
-            log.info("Tailscale: %s (wss://%s/ws) → 127.0.0.1:%s; izinli hesaplar: %s",
-                     handle.https_url, host, config.tailscale_local_port, ", ".join(logins))
-        return _serve(args, config, cli_path, sockets, guard, handle)
+            guard = TailscaleGuard.pending(config.tailscale_local_port, peer_check)
+            ts_manager = TailscaleManager(
+                guard=guard,
+                https_port=config.tailscale_https_port,
+                local_port=config.tailscale_local_port,
+                allowed_logins=config.tailscale_allowed_logins,
+                cli_path=config.tailscale_cli_path,
+            )
+            ts_manager.start()
+        return _serve(args, config, cli_path, sockets, guard, ts_manager)
     except KeyboardInterrupt:
         return 0
     except TailscaleError as e:
@@ -259,13 +273,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("%s", e)
         return 2
     finally:
-        if handle is not None:
-            handle.close()
+        if ts_manager is not None:
+            ts_manager.close()
         for sock in sockets:
             sock.close()
 
 
-def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, handle) -> int:  # type: ignore[no-untyped-def]
+def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, ts_manager) -> int:  # type: ignore[no-untyped-def]
     import uvicorn
 
     from .agents import AgentRegistry
@@ -278,7 +292,7 @@ def _serve(args: argparse.Namespace, config, cli_path, sockets, guard, handle) -
     from .store import Store
 
     token, created = load_or_create_token(config.data_dir, rotate=args.rotate_token)
-    tailscale_url = handle.https_url if handle is not None else None
+    tailscale_url = ts_manager.https_url if ts_manager is not None else None
     if created or args.qr or args.show_url:
         show_pairing(pairing_url(config.host, config.port, token, tailscale_url=tailscale_url),
                      to_console=args.log_file is None, qr=created or args.qr, show_url=args.show_url)

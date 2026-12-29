@@ -100,6 +100,7 @@ zaman yazılmaz, yalnızca maskeli adres.
 | `--log-level debug` | Ayrıntılı log (CLI'ın stderr çıktısı dahil) |
 | `--log-file YOL` | Logları dosyaya yaz (otomatik başlatmada `.data/bridge.log`) |
 | `install-autostart` / `uninstall-autostart` | Windows açılınca pencere açmadan başlatmayı kur / kaldır (aşağıda) |
+| `doctor` / `doctor --json` | Köprü, Tailscale, görev ve uyku ayarlarını değiştirmeden kontrol et (aşağıda) |
 
 Kapatmak için `Ctrl+C` (ya da `Ctrl+Break`, konsolu kapatmak). Köprü kapanırken açık oturumları
 ve agent süreçlerini kapatır, `--tailscale` ile eklediği serve ayarını geri alır.
@@ -161,18 +162,25 @@ Köprü başlarken:
 
 - `tailscale.exe`'yi bulur (PATH, sonra `C:\Program Files\Tailscale\`), Tailscale'in
   çalıştığını, giriş yapıldığını, MagicDNS'in ve HTTPS sertifikalarının açık olduğunu
-  kontrol eder. Bir sorun varsa ne olduğunu ve nasıl düzeltileceğini yazıp çıkar (kod 3).
+  kontrol eder. Tailscale henüz hazır değilse (ör. oturum açılışında `NoState`, kapalı,
+  giriş bekliyor) **köprü kapanmaz**: yerel portu hemen açar, Tailscale portunu ise
+  kurulum tamamlanıp izinli hesaplar bilinene kadar kapalı tutar (her isteğe `403`) ve
+  arka planda 15 sn'de bir tekrar dener (sorun metni değişmedikçe logu tekrarlamaz).
+  Yalnızca etiketli (tagged) bir cihazda `allowed_logins` boşsa hata verip çıkar (kod 3).
 - `127.0.0.1:8766`'yı (`tailscale.local_port`) ayrıca dinler ve
   `tailscale serve --bg --https=443 http://127.0.0.1:8766` ayarını yapar. Adres
   `https://<makine>.<tailnet>.ts.net/`, WebSocket `wss://<makine>.<tailnet>.ts.net/ws`.
   Sertifikayı Tailscale alır ve yeniler.
-- 443 başka bir serve ayarına aitse ona dokunmaz; hata verip `https_port = 8443`
+- Yayınlandıktan sonra 60 sn'de bir serve yönlendirmesinin hâlâ köprüye baktığını
+  kontrol eder; silindiyse (slot boşsa) geri koyar, başka bir programa ait bir ayara
+  hiç dokunmaz.
+- 443 başka bir serve ayarına aitse ona dokunmaz; uyarı verip `https_port = 8443`
   önerir. Tailnet'iniz serve'ü ilk kez kullanıyorsa Tailscale bir onay bağlantısı
   verebilir; köprü bu bağlantıyı gösterir.
-- Kapanırken eklediği serve ayarını kaldırır. Köprü zorla kapatılırsa (Görev
-  Yöneticisi, elektrik kesintisi) ayar kalır; bir sonraki `--tailscale` başlangıcı onu
-  tanır ve kapanışta yine kaldırır. Elle kaldırmak için:
-  `tailscale serve --https=443 off`.
+- Kapanırken eklediği serve ayarını kaldırır (kapanış sırasında biten bir kurulumu da
+  temizler). Köprü zorla kapatılırsa (Görev Yöneticisi, elektrik kesintisi) ayar kalır;
+  bir sonraki `--tailscale` başlangıcı onu tanır ve kapanışta yine kaldırır. Elle
+  kaldırmak için: `tailscale serve --https=443 off`.
 
 Funnel (internete açma) **kullanılmaz**; adres yalnızca tailnet'inizdeki cihazlardan
 görünür.
@@ -186,11 +194,13 @@ görünür.
 
 `install-autostart`, Görev Zamanlayıcı'ya **bu Windows kullanıcısı oturum açınca, 30 sn
 sonra**, `pythonw.exe` ile (pencere açmadan) köprüyü başlatan `kumanda-bridge` görevini
-ekler. Verdiğiniz `--config`, `--tailscale`, `--host`, `--port`, `--log-level`
-seçenekleri göreve yazılır; config önce kontrol edilir. Yönetici izni gerekmez, görev
-normal haklarla çalışır. Loglar `.data/bridge.log`'a gider (5 MB'ı geçince
-`bridge.log.1` olur). Tailscale oturum açılışında henüz hazır değilse köprü en fazla
-`tailscale.wait_seconds` (60) saniye bekler.
+ekler. Köprü çökerse Görev Zamanlayıcı 1 dakika arayla en fazla 10 kez yeniden başlatır
+(`RestartOnFailure`). Verdiğiniz `--config`, `--tailscale`, `--host`, `--port`,
+`--log-level` seçenekleri göreve yazılır; config önce kontrol edilir. Yönetici izni
+gerekmez, görev normal haklarla çalışır. Loglar `.data/bridge.log`'a gider (5 MB'ı
+geçince `bridge.log.1` olur). Tailscale oturum açılışında henüz hazır değilse köprü
+çıkıp gitmez; yerel portu açar ve Tailscale hazır olana kadar arka planda bekleyip
+tekrar dener.
 
 - Hemen başlatmak: `schtasks /Run /TN kumanda-bridge`
 - Durdurmak: Görev Yöneticisi → Ayrıntılar → `pythonw.exe` (köprüye ait olanı) → Görevi sonlandır.
@@ -201,6 +211,36 @@ normal haklarla çalışır. Loglar `.data/bridge.log`'a gider (5 MB'ı geçince
 **Bilgisayar uyku modundayken (ya da kapalıyken, oturum açılmamışken) köprüye
 bağlanılamaz.** Uzaktan kullanacaksanız Windows'un güç ayarlarında uykuyu kapatın ya da
 uzatın.
+
+### Sorun tanılama (`doctor`)
+
+```powershell
+.venv\Scripts\python -m kumanda_bridge doctor
+.venv\Scripts\python -m kumanda_bridge doctor --json
+```
+
+`doctor` hiçbir dosya ya da ayarı değiştirmeden bağlantı zincirindeki her halkayı sırayla
+kontrol eder ve her biri için durumu (`tamam` / `uyarı` / `hata` / `atlandı`), kısa Türkçe
+açıklamayı ve gerekiyorsa `Düzeltme:` satırını yazar:
+
+- `config.toml` okunabiliyor mu; `allowed_roots` dolu mu ve her klasör diskte var mı
+  (yorum satırı `#` içinde bırakılmış `allowed_roots` atamasını da yakalar);
+- token dosyası var ve geçerli mi (token'ın kendisini asla yazdırmaz);
+- yerel köprü portu yanıt veriyor ve gerçekten `kumanda-bridge` mi (`/healthz`);
+- Tailscale kurulu mu, servis erişilebilir mi, giriş yapılmış ve `Running` mi,
+  MagicDNS ve HTTPS sertifikaları açık mı;
+- `tailscale serve` yönlendirmesi köprünün yerel portuna mı bakıyor;
+- tailnet'te en az bir Android telefon var mı, çevrimiçi mi (çevrimdışıysa ne kadar
+  önce görüldüğüyle birlikte uyarı);
+- Windows otomatik başlatma görevi var mı, komutu ve çalışma klasörü diskte mevcut ve
+  bu kuruluma mı ait (klasör taşındıysa yakalar);
+- bilgisayarın prizde (AC) ve pilde (DC) uyku süreleri (`powercfg` ile, yalnızca uyarı).
+
+Bağımsız bir halka hata verse bile sonraki bağımsız kontroller çalışmaya devam eder;
+bağımlı olanlar `atlandı` olarak işaretlenir. Hiç `hata` yoksa çıkış kodu `0`, en az bir
+`hata` varsa `1` olur. `--json` seçeneği masaüstü uygulamaları için her halkayı
+`{id, status, title, detail, fix}` biçiminde (`status`: `ok` / `warn` / `error` / `skip`)
+JSON listesi olarak yazar.
 
 ## Güvenlik modeli
 
@@ -262,9 +302,10 @@ uzatın.
 |---|---|
 | `test_schema.py` | SDK mesajlarının ortak şemaya dönüşümü, `cancelled_by_user` kuralı, onay seçenekleri |
 | `test_security.py` | Token üretimi ve kontrolü, eşleştirme adresi (Tailscale + yerel) |
-| `test_tailscale.py` | Sahte `tailscale` CLI çıktılarıyla: durum okuma, kurulu değil / giriş yok / MagicDNS ya da HTTPS kapalı / eski sürüm mesajları, serve ayarını ekleme, kalıntıyı sahiplenme, başkasınınkine dokunmama, kapanışta kaldırma, oturum açılışında bekleme |
+| `test_tailscale.py` | Sahte `tailscale` CLI çıktılarıyla: durum ve peer okuma, kurulu değil / giriş yok / MagicDNS ya da HTTPS kapalı / eski sürüm mesajları, serve ayarını ekleme, kalıntıyı sahiplenme, başkasınınkine dokunmama, kapanışta kaldırma, oturum açılışında bekleme, arka planda yeniden deneme, kapanış yarışı ve periyodik serve kontrolü |
 | `test_peer.py` | Yerel bir TCP bağlantısının sahibi olan sürecin (gerçek Windows çağrılarıyla) ve servis PID'inin bulunması |
-| `test_autostart.py` | Görev Zamanlayıcı XML'i, `install-autostart`'ın seçenekleri aktarması, gerçek `schtasks` ile kurup kaldırma (geçici bir görev adıyla) |
+| `test_autostart.py` | Görev Zamanlayıcı XML'i (`RestartOnFailure` dahil), görev sorgulama, `install-autostart`'ın seçenekleri aktarması, gerçek `schtasks` ile kurup kaldırma (geçici bir görev adıyla) |
+| `test_doctor.py` | `doctor` komutunun tüm halkaları (config, yorumda `allowed_roots`, token gizliliği, yerel port, Tailscale/serve, Android peer, otomatik başlatma görevi, dil bağımsız `powercfg` uyku ayrıştırması), bağımlı atlama, çıkış kodları ve `--json` |
 | `test_config.py` | `allowed_roots` (önek, `..`, junction, boş liste), config doğrulama, `cli_path` bulma |
 | `test_server.py` | WebSocket: token reddi, `allowed_roots` reddi, onay akışı, yeniden bağlanmada replay ve bekleyen onaylar; Tailscale portunda hesap kontrolü, normal portta başlıkların yok sayılması. Sahte agent kullanır. |
 | `test_permissions.py` | Onayların kalıcılığı, zaman aşımında otomatik red, çift cevap |
@@ -357,6 +398,7 @@ kumanda_bridge/
   identity.py        Tailscale portunda hesap kontrolü (Tailscale-User-Login)
   peer.py            yerel bir bağlantıyı açan süreç (tailscaled mi?)
   autostart.py       oturum açılışında başlatma görevi (Görev Zamanlayıcı)
+  doctor.py          salt okunur sorun tanılama (python -m kumanda_bridge doctor)
   rules.py           onay modları için kural motoru (otomatik onay / her zaman sor)
   agents.py          agent'lar ve backend'leri: CLI'ları bulma, durumları (available / not_installed / not_logged_in)
   catalog.py         backend başına model ve effort listeleri (CLI'dan, yoksa bilinen liste)
