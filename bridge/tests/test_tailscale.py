@@ -1,15 +1,22 @@
 """tailscale serve setup against a fake tailscale CLI (no Tailscale needed)."""
 
 import json
+import threading
+import time
+from datetime import datetime, timezone
 
 import pytest
 
+from kumanda_bridge import __main__ as cli_mod
+from kumanda_bridge.identity import TailscaleGuard
 from kumanda_bridge.tailscale import (
     CommandResult,
     ServeHandle,
     TailscaleCli,
     TailscaleError,
+    TailscaleManager,
     TailscaleNotRunning,
+    TailscaleTaggedError,
     check_ready,
     find_tailscale,
     parse_status,
@@ -283,3 +290,261 @@ def test_logged_out_does_not_wait(fake):
     with pytest.raises(TailscaleError, match="giriş"):
         setup_serve(cli(fake), https_port=443, local_port=8766, wait_seconds=60, sleep=slept.append)
     assert slept == []
+
+
+# ------------------------------------------------------------------ peers
+
+
+def test_peers_are_parsed_with_nanoseconds_and_zero_time():
+    data = status_json()
+    data["Peer"] = {
+        "nodekey:1": {
+            "HostName": "pixel-phone",
+            "DNSName": "pixel-phone.tail1234.ts.net.",
+            "OS": "Android",
+            "UserID": 4242,
+            "Online": False,
+            "LastSeen": "2026-12-29T18:30:00.123456789Z",
+        },
+        "nodekey:2": {
+            "HostName": "",
+            "DNSName": "tablet.tail1234.ts.net.",
+            "OS": "android",
+            "Online": True,
+            "LastSeen": "0001-01-01T00:00:00Z",
+        },
+    }
+    status = parse_status(data)
+    assert len(status.peers) == 2
+    first, second = status.peers
+    assert first.display_name == "pixel-phone"
+    assert first.os == "android" and first.online is False
+    assert first.login == "ben@gmail.com"
+    assert first.last_seen == datetime(2026, 12, 29, 18, 30, 0, 123456, tzinfo=timezone.utc)
+    assert second.display_name == "tablet"
+    assert second.online is True and second.last_seen is None
+
+    null_peers = status_json()
+    null_peers["Peer"] = None
+    assert parse_status(null_peers).peers == ()
+
+
+# ------------------------------------------------------------ TailscaleManager
+
+
+def _wait_for(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition not met within timeout")
+
+
+def test_manager_retries_unready_tailscale_dedupes_logs_and_opens_guard(fake, caplog):
+    fake.status = status_json("NoState")
+    guard = TailscaleGuard.pending(8766, peer_check=None)
+    manager = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        cli_factory=lambda: cli(fake),
+        retry_interval=0.01,
+        watch_interval=0.05,
+    )
+    with caplog.at_level("WARNING", logger="kumanda_bridge.tailscale"):
+        manager.start()
+        try:
+            assert not guard.ready and manager.https_url is None
+            _wait_for(lambda: sum(1 for c in list(fake.calls) if c == ["status", "--json"]) >= 4)
+            warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+            assert len(warnings) == 1 and "NoState" in warnings[0]
+
+            # A different problem text is logged once.
+            fake.status = status_json("Stopped")
+            _wait_for(lambda: len([r for r in caplog.records if r.levelname == "WARNING"]) >= 2)
+            count_before = sum(1 for c in list(fake.calls) if c == ["status", "--json"])
+            _wait_for(lambda: sum(1 for c in list(fake.calls) if c == ["status", "--json"]) >= count_before + 3)
+            warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+            assert len(warnings) == 2 and ("Disconnected" in warnings[1] or "Stopped" in warnings[1])
+
+            # Once Tailscale comes up, serve is published and the guard opens.
+            fake.status = status_json("Running")
+            _wait_for(lambda: guard.ready)
+            assert guard.allowed_logins == frozenset({"ben@gmail.com"})
+            assert manager.https_url == f"https://{DNS}/"
+            assert fake.serve == web()
+        finally:
+            manager.close()
+    assert not guard.ready
+    assert fake.serve == {}
+
+
+def test_manager_tagged_machine_raises_at_startup_and_accepts_configured_logins(fake):
+    fake.status = status_json(user="tagged-devices")
+    guard = TailscaleGuard.pending(8766, peer_check=None)
+    manager = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        cli_factory=lambda: cli(fake),
+    )
+    with pytest.raises(TailscaleTaggedError, match="allowed_logins"):
+        manager.start()
+    assert not guard.ready and fake.serve == {}
+    assert not any(c[:2] == ["serve", "--bg"] for c in fake.calls)
+    manager.close()
+
+    # With allowed_logins configured, a tagged machine works normally.
+    manager_ok = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        allowed_logins=("user@example.com",),
+        cli_factory=lambda: cli(fake),
+        watch_interval=5.0,
+    )
+    manager_ok.start()
+    try:
+        assert guard.ready and guard.allowed_logins == frozenset({"user@example.com"})
+        assert fake.serve == web()
+    finally:
+        manager_ok.close()
+    assert fake.serve == {}
+
+
+def test_manager_tagged_machine_discovered_in_background_stays_fail_closed(fake, caplog):
+    fake.status = status_json("NoState")
+    guard = TailscaleGuard.pending(8766, peer_check=None)
+    manager = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        cli_factory=lambda: cli(fake),
+        retry_interval=0.01,
+        watch_interval=0.05,
+    )
+    with caplog.at_level("ERROR", logger="kumanda_bridge.tailscale"):
+        manager.start()
+        try:
+            fake.status = status_json("Running", user="tagged-devices")
+            assert manager._thread is not None
+            manager._thread.join(timeout=2.0)
+            assert not manager._thread.is_alive()
+            assert not guard.ready and fake.serve == {}
+            assert any("allowed_logins" in r.message for r in caplog.records if r.levelname == "ERROR")
+        finally:
+            manager.close()
+
+
+def test_manager_watchdog_restores_free_slot_and_never_touches_taken_slot(fake, caplog):
+    guard = TailscaleGuard.pending(8766, peer_check=None)
+    manager = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        cli_factory=lambda: cli(fake),
+        retry_interval=0.01,
+        watch_interval=0.01,
+    )
+    with caplog.at_level("WARNING", logger="kumanda_bridge.tailscale"):
+        manager.start()
+        try:
+            assert guard.ready and fake.serve == web()
+
+            # Mapping vanishes (slot becomes free): watchdog puts it back and verifies it.
+            before_clear = len(fake.calls)
+            fake.serve = {}
+            _wait_for(
+                lambda: fake.serve == web()
+                and any(c[:2] == ["serve", "--bg"] for c in list(fake.calls)[before_clear:])
+                and list(fake.calls)[-1] == ["serve", "status", "--json"]
+            )
+
+            # Someone else takes the slot: watchdog logs once and never touches it.
+            other = web(proxy="http://127.0.0.1:3000")
+            fake.serve = other
+            calls_before = len(fake.calls)
+            _wait_for(lambda: sum(1 for c in list(fake.calls)[calls_before:] if c == ["serve", "status", "--json"]) >= 3)
+            after_calls = list(fake.calls)[calls_before:]
+            assert fake.serve == other
+            assert not any(c[:2] == ["serve", "--bg"] or c[-1] == "off" for c in after_calls)
+            taken_warnings = [r.message for r in caplog.records if "3000" in r.message]
+            assert len(taken_warnings) == 1
+        finally:
+            manager.close()
+    # Shutdown also leaves someone else's mapping alone.
+    assert fake.serve == web(proxy="http://127.0.0.1:3000")
+
+
+def test_manager_cleans_up_when_setup_finishes_during_shutdown(fake):
+    entered = threading.Event()
+    release = threading.Event()
+    attempts = {"n": 0}
+
+    def slow_setup(ts_cli, *, https_port, local_port, wait_seconds=0.0):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise TailscaleNotRunning("servis hazır değil")
+        entered.set()
+        assert release.wait(timeout=2.0)
+        return setup_serve(ts_cli, https_port=https_port, local_port=local_port, wait_seconds=0.0)
+
+    guard = TailscaleGuard.pending(8766, peer_check=None)
+    manager = TailscaleManager(
+        guard=guard,
+        https_port=443,
+        local_port=8766,
+        cli_factory=lambda: cli(fake),
+        setup_fn=slow_setup,
+        retry_interval=0.01,
+        watch_interval=0.05,
+    )
+    manager.start()
+    assert entered.wait(timeout=2.0)
+
+    closer = threading.Thread(target=manager.close)
+    closer.start()
+    _wait_for(lambda: manager._closed)
+    release.set()
+    closer.join(timeout=2.0)
+
+    assert not closer.is_alive()
+    assert not guard.ready
+    assert fake.serve == {}
+    assert ["serve", "--https=443", "off"] in fake.calls
+
+
+def test_cli_tailscale_serves_local_port_when_unready_and_exits_3_for_tagged(monkeypatch, tmp_path, fake):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f"[storage]\ndata_dir = '{tmp_path / 'data'}'\n[tailscale]\nverify_peer = false\n",
+        encoding="utf-8",
+    )
+    orig_bind = cli_mod.bind
+    orig_cli = TailscaleCli
+    monkeypatch.setattr(cli_mod, "bind", lambda host, port: orig_bind("127.0.0.1", 0))
+    monkeypatch.setattr("kumanda_bridge.config.find_cli_path", lambda p: (None, "sdk"))
+    monkeypatch.setattr("kumanda_bridge.tailscale.find_tailscale", lambda p: "tailscale.exe")
+    monkeypatch.setattr("kumanda_bridge.tailscale.TailscaleCli", lambda exe: orig_cli(exe, run=fake))
+
+    served = {}
+
+    def fake_serve(args, config, cli_path, sockets, guard, ts_manager):
+        served["sockets"] = len(sockets)
+        served["guard_ready"] = guard.ready
+        served["ts_url"] = ts_manager.https_url
+        return 0
+
+    monkeypatch.setattr(cli_mod, "_serve", fake_serve)
+
+    # Unready Tailscale (NoState): bridge does NOT exit 3; local port starts with fail-closed guard.
+    fake.status = status_json("NoState")
+    assert cli_mod.main(["--config", str(cfg), "--tailscale"]) == 0
+    assert served == {"sockets": 2, "guard_ready": False, "ts_url": None}
+
+    # Tagged machine without allowed_logins: bridge exits 3 and does not start serving.
+    served.clear()
+    fake.status = status_json("Running", user="tagged-devices")
+    assert cli_mod.main(["--config", str(cfg), "--tailscale"]) == 3
+    assert served == {}

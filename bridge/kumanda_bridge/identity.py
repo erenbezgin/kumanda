@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Iterable
-from dataclasses import dataclass
 from typing import Any
 
 from .peer import PeerCheck
@@ -23,20 +23,56 @@ log = logging.getLogger(__name__)
 LOGIN_HEADER = b"tailscale-user-login"
 
 
-@dataclass(frozen=True)
-class TailscaleGuard:
-    """Who may use the bridge through ``tailscale serve`` on ``port``."""
+def _normalize_logins(logins: Iterable[str]) -> frozenset[str]:
+    return frozenset(login.strip().casefold() for login in logins if login.strip())
 
-    port: int
-    allowed_logins: frozenset[str]
-    peer_check: PeerCheck | None = None
+
+class TailscaleGuard:
+    """Who may use the bridge through ``tailscale serve`` on ``port``.
+
+    When created with :meth:`pending`, the guard fails closed: every request on
+    ``port`` is refused until :meth:`allow` supplies the allowed logins.
+    """
+
+    def __init__(self, port: int, allowed_logins: frozenset[str], peer_check: PeerCheck | None = None):
+        self.port = port
+        self.peer_check = peer_check
+        self._lock = threading.Lock()
+        self._allowed_logins: frozenset[str] = frozenset(allowed_logins)
+
+    @property
+    def allowed_logins(self) -> frozenset[str]:
+        with self._lock:
+            return self._allowed_logins
+
+    @property
+    def ready(self) -> bool:
+        with self._lock:
+            return bool(self._allowed_logins)
 
     @classmethod
     def create(cls, port: int, logins: Iterable[str], peer_check: PeerCheck | None) -> TailscaleGuard:
-        allowed = frozenset(login.strip().casefold() for login in logins if login.strip())
+        allowed = _normalize_logins(logins)
         if not allowed:
             raise ValueError("at least one Tailscale login must be allowed")
         return cls(port, allowed, peer_check)
+
+    @classmethod
+    def pending(cls, port: int, peer_check: PeerCheck | None) -> TailscaleGuard:
+        """A fail-closed guard; refuses everything on ``port`` until :meth:`allow` is called."""
+        return cls(port, frozenset(), peer_check)
+
+    def allow(self, logins: Iterable[str]) -> None:
+        allowed = _normalize_logins(logins)
+        if not allowed:
+            raise ValueError("at least one Tailscale login must be allowed")
+        with self._lock:
+            self._allowed_logins = allowed
+
+    def close(self) -> None:
+        """Fail closed again (used on shutdown)."""
+        with self._lock:
+            self._allowed_logins = frozenset()
 
     def applies(self, scope: dict[str, Any]) -> bool:
         server = scope.get("server")
@@ -44,6 +80,9 @@ class TailscaleGuard:
 
     def verify(self, scope: dict[str, Any]) -> tuple[str | None, str | None]:
         """``(login, None)`` when allowed, else ``(login or None, reason)``."""
+        allowed = self.allowed_logins
+        if not allowed:
+            return None, "Tailscale henüz hazır değil"
         if self.peer_check is not None:
             client = scope.get("client")
             if not client or len(client) < 2:
@@ -59,7 +98,7 @@ class TailscaleGuard:
             login = values[0].decode("utf-8").strip()
         except UnicodeDecodeError:
             return None, "Tailscale-User-Login okunamadı"
-        if login.casefold() not in self.allowed_logins:
+        if login.casefold() not in allowed:
             return login, f"{login} hesabına izin verilmiyor ([tailscale] allowed_logins)"
         return login, None
 

@@ -717,6 +717,42 @@ def test_headers_mean_nothing_on_the_normal_port(env):
     assert calls == []
 
 
+def test_pending_tailscale_guard_fails_closed_until_allowed_and_recloses_on_close(env):
+    """Before Tailscale setup finishes, every request on the Tailscale port gets 403 while the local port works."""
+    make, _, _ = env
+    pending = TailscaleGuard.pending(8766, peer_check=None)
+    assert not pending.ready
+    with make(tailscale=pending) as client:
+        # Local port works right away.
+        assert client.get("http://testserver:8765/healthz").status_code == 200
+        with client.websocket_connect(LOCAL_URL) as ws:
+            assert Peer(ws).initialize()["protocolVersion"] == 1
+
+        # Tailscale port refuses HTTP and WebSocket even with a login header.
+        assert client.get("http://testserver:8766/healthz",
+                          headers={"Tailscale-User-Login": "ben@gmail.com"}).status_code == 403
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect(TS_URL, headers={"Tailscale-User-Login": "ben@gmail.com"}):
+                pass
+        assert closed.value.code == 1008
+
+        # Once allowed logins are known, the Tailscale port opens for them only.
+        pending.allow(["ben@gmail.com"])
+        assert pending.ready
+        assert client.get("http://testserver:8766/healthz",
+                          headers={"Tailscale-User-Login": "ben@gmail.com"}).status_code == 200
+        assert client.get("http://testserver:8766/healthz",
+                          headers={"Tailscale-User-Login": "baskasi@gmail.com"}).status_code == 403
+        with client.websocket_connect(TS_URL, headers={"Tailscale-User-Login": "Ben@Gmail.com"}) as ws:
+            assert Peer(ws).initialize()["protocolVersion"] == 1
+
+        # Closing fails closed again.
+        pending.close()
+        assert not pending.ready
+        assert client.get("http://testserver:8766/healthz",
+                          headers={"Tailscale-User-Login": "ben@gmail.com"}).status_code == 403
+
+
 # ------------------------------------------------------------------ rotate-token
 
 
