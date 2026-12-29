@@ -8,6 +8,7 @@ import '../l10n/strings.dart';
 import '../protocol/models.dart';
 import '../state/bridge_store.dart';
 import '../state/providers.dart';
+import 'files/files_screen.dart';
 import 'format.dart';
 import 'new_session_sheet.dart';
 import 'session_screen.dart';
@@ -75,6 +76,13 @@ class SessionsScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text(S.sessionsTitle),
         actions: [
+          IconButton(
+            tooltip: S.filesTitle,
+            icon: const Icon(Icons.folder_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const FilesScreen()),
+            ),
+          ),
           IconButton(
             tooltip: S.settingsTitle,
             icon: const Icon(Icons.settings_outlined),
