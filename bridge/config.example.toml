@@ -99,6 +99,18 @@ never_auto_paths = []
 # Cevaplanmayan onay isteği bu süre (saniye) dolunca otomatik reddedilir (deny).
 timeout_seconds = 600
 
+[terminal]
+# Telefondan terminal. Açıp kapatmak bu dosyadan YAPILMAZ: bilgisayarda
+# 'python -m kumanda_bridge switch terminal on' komutunu kullanın. Buradakiler yalnızca sınırlar.
+# Kabuk: "powershell" (Windows PowerShell 5.1) ya da "pwsh" (kuruluysa PowerShell 7).
+shell = "powershell"
+# Bu kadar dakika tuşa basılmazsa terminal kilitlenir (1-10).
+idle_minutes = 10
+# Aynı anda en fazla açık sekme (1-8).
+max_tabs = 4
+# Sekme başına tutulan çıktı, KB (64-4096).
+scrollback_kb = 1024
+
 [storage]
 # Token ve SQLite veritabanı bu klasörde tutulur (bu dosyanın klasörüne göre).
 data_dir = ".data"

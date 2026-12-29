@@ -39,6 +39,10 @@ APPROVAL_MODES = ("ask", "edits", "all")
 TAILSCALE_HTTPS_PORTS = (443, 8443, 10000)
 # A Tailscale login name: an e-mail address, or e.g. "name@github".
 _LOGIN = re.compile(r"[^\s@]{1,128}@[^\s@]{1,128}")
+TERMINAL_SHELLS = ("powershell", "pwsh")
+# Keys someone might expect to turn a feature on. They are ignored: the switches
+# live in <data_dir>/switches.json and only the PC can change them.
+_NOT_A_SWITCH = (("files", "write_enabled", "files-write"), ("terminal", "enabled", "terminal"))
 
 
 class ConfigError(ValueError):
@@ -77,6 +81,11 @@ class Config:
     tailscale_allowed_logins: tuple[str, ...] = ()
     tailscale_verify_peer: bool = True
     tailscale_wait_seconds: float = 60.0
+    # [terminal]: limits only; whether the terminal is on is a PC-side switch.
+    terminal_shell: str = "powershell"
+    terminal_idle_minutes: int = 10
+    terminal_max_tabs: int = 4
+    terminal_scrollback_kb: int = 1024
 
 
 # --------------------------------------------------------------------------- paths
@@ -307,6 +316,13 @@ def _string_list(table: Mapping[str, Any], key: str, default: Sequence[str]) -> 
     return value
 
 
+def _ranged(table: Mapping[str, Any], section: str, key: str, default: int, low: int, high: int) -> int:
+    value = _number(table, key, default, integer=True)
+    if not low <= value <= high:
+        raise ConfigError(f"{section}.{key} {low}-{high} arasında olmalı")
+    return value
+
+
 def parse_config(
     raw: Mapping[str, Any],
     *,
@@ -406,6 +422,21 @@ def parse_config(
     if timeout <= 0:
         raise ConfigError("permissions.timeout_seconds sıfırdan büyük olmalı")
 
+    for section, key, switch in _NOT_A_SWITCH:
+        if key in _table(raw, section):
+            log.warning(
+                "%s.%s ayarı yok sayılıyor, özellik bununla AÇILMAZ. Bu bilgisayarda "
+                "'python -m kumanda_bridge switch %s on' komutunu kullanın.",
+                section, key, switch,
+            )
+    terminal = _table(raw, "terminal")
+    shell = _string(terminal, "shell", "powershell")
+    if shell not in TERMINAL_SHELLS:
+        raise ConfigError(f"terminal.shell geçersiz: {shell!r} (geçerli: {', '.join(TERMINAL_SHELLS)})")
+    idle_minutes = _ranged(terminal, "terminal", "idle_minutes", 10, 1, 10)
+    max_tabs = _ranged(terminal, "terminal", "max_tabs", 4, 1, 8)
+    scrollback_kb = _ranged(terminal, "terminal", "scrollback_kb", 1024, 64, 4096)
+
     storage = _table(raw, "storage")
     data_dir = Path(_expand(_string(storage, "data_dir", ".data")))
     if not data_dir.is_absolute():
@@ -438,6 +469,10 @@ def parse_config(
         tailscale_allowed_logins=tuple(logins),
         tailscale_verify_peer=ts_verify_peer,
         tailscale_wait_seconds=ts_wait,
+        terminal_shell=shell,
+        terminal_idle_minutes=idle_minutes,
+        terminal_max_tabs=max_tabs,
+        terminal_scrollback_kb=scrollback_kb,
     )
 
 

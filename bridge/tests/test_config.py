@@ -360,3 +360,47 @@ def test_tailscale_section_is_read_and_logins_deduplicated():
 def test_bad_tailscale_settings_are_refused(tailscale, match):
     with pytest.raises(ConfigError, match=match):
         parse_config({"tailscale": tailscale})
+
+
+# ----------------------------------------------------------------------- terminal
+
+
+def test_terminal_defaults_match_the_example():
+    with EXAMPLE_CONFIG_PATH.open("rb") as f:
+        example = parse_config(tomllib.load(f), base_dir=EXAMPLE_CONFIG_PATH.parent)
+    for cfg in (parse_config({}), example):
+        assert cfg.terminal_shell == "powershell"
+        assert cfg.terminal_idle_minutes == 10
+        assert cfg.terminal_max_tabs == 4
+        assert cfg.terminal_scrollback_kb == 1024
+
+
+def test_terminal_section_is_read():
+    cfg = parse_config({"terminal": {"shell": "pwsh", "idle_minutes": 1, "max_tabs": 8, "scrollback_kb": 64}})
+    assert (cfg.terminal_shell, cfg.terminal_idle_minutes) == ("pwsh", 1)
+    assert (cfg.terminal_max_tabs, cfg.terminal_scrollback_kb) == (8, 64)
+
+
+@pytest.mark.parametrize("terminal, match", [
+    ({"shell": "cmd"}, "shell"),
+    ({"shell": "C:/x/powershell.exe"}, "shell"),
+    ({"idle_minutes": 0}, "idle_minutes"),
+    ({"idle_minutes": 11}, "idle_minutes"),
+    ({"idle_minutes": 2.5}, "idle_minutes"),
+    ({"max_tabs": 0}, "max_tabs"),
+    ({"max_tabs": 9}, "max_tabs"),
+    ({"scrollback_kb": 63}, "scrollback_kb"),
+    ({"scrollback_kb": 4097}, "scrollback_kb"),
+])
+def test_bad_terminal_settings_are_refused(terminal, match):
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"terminal": terminal})
+
+
+@pytest.mark.parametrize("raw, command", [
+    ({"terminal": {"enabled": True}}, "switch terminal on"),
+    ({"files": {"write_enabled": True}}, "switch files-write on"),
+])
+def test_switch_keys_in_config_are_warned_about(raw, command, caplog):
+    parse_config(raw)
+    assert command in caplog.text
