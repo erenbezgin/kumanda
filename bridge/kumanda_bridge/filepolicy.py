@@ -264,8 +264,10 @@ def judge(final: str, roots: Sequence[str], protected: Protected, *, write: bool
     final_n = _norm_lexical(final)
     matched_roots: list[str] = []
     for root in roots:
-        root_n = _norm_real(root)
-        if _is_inside_norm(final_n, root_n):
+        # Roots are resolved once, at startup. One that has since become a link elsewhere
+        # no longer counts.
+        root_n = _norm_lexical(root)
+        if _is_inside_norm(final_n, root_n) and _norm_real(root) == root_n:
             matched_roots.append(root_n)
     if not matched_roots:
         raise PathNotAllowed("Yol izinli klasörlerin dışında")

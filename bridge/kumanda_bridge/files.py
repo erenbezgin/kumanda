@@ -208,6 +208,11 @@ def hash_version(data: bytes) -> str:
 def _map_os_error(exc: OSError) -> FileError:
     if isinstance(exc, winfs.NoRecycleBin):
         return FileOperationFailed("no_recycle_bin")
+    if isinstance(exc, winfs.RecycleUnconfirmed):
+        return FileOperationFailed(
+            "not_in_bin",
+            "Öğe silindi ama Geri Dönüşüm Kutusu'nda bulunamadı; kalıcı olarak silinmiş olabilir",
+        )
     winerror = getattr(exc, "winerror", None)
     if winerror in (winfs.ERROR_FILE_NOT_FOUND, winfs.ERROR_PATH_NOT_FOUND) or isinstance(exc, FileNotFoundError):
         return FileNotFound()
@@ -244,27 +249,27 @@ def _folder_name(path: str) -> str:
     return os.path.basename(path.rstrip("\\/")) or path
 
 
-def _count_items(folder: str, limit: int = MAX_STAT_ITEMS) -> int:
+def _count_items(folder: str, ctx: FileContext, limit: int = MAX_STAT_ITEMS) -> int:
     """Recursively count directory entries up to ``limit`` without following links."""
     count = 0
     stack = [folder]
     while stack and count < limit:
         current = stack.pop()
         try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    count += 1
-                    if count >= limit:
-                        return limit
-                    try:
-                        lstat = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    attrs = getattr(lstat, "st_file_attributes", 0)
-                    if not _entry_is_link(entry, lstat) and bool(attrs & winfs.FILE_ATTRIBUTE_DIRECTORY):
-                        stack.append(entry.path)
-        except OSError:
+            found = _scan_pinned(current, ctx)
+        except (OSError, PathNotAllowed, Blocked, FileChanged):
             continue
+        for entry in found:
+            count += 1
+            if count >= limit:
+                return limit
+            try:
+                lstat = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            attrs = getattr(lstat, "st_file_attributes", 0)
+            if not _entry_is_link(entry, lstat) and bool(attrs & winfs.FILE_ATTRIBUTE_DIRECTORY):
+                stack.append(entry.path)
     return count
 
 
@@ -372,6 +377,28 @@ def _describe_child(entry: os.DirEntry[str], parent_final: str, ctx: FileContext
     }
 
 
+def _scan_pinned(folder: str, ctx: FileContext) -> list[os.DirEntry[str]]:
+    """List ``folder`` while it cannot be renamed or swapped, after re-judging where it really is.
+
+    Entry type and size come with the listing itself, so nothing is read later.
+    """
+    with winfs.pin_folder(folder) as pin:
+        final = winfs.final_path(pin)
+        filepolicy.judge(final, ctx.resolved_roots, ctx.protected, write=False)
+        if os.path.normcase(final) != os.path.normcase(folder):
+            raise FileChanged("changed")
+        with os.scandir(folder) as it:
+            return list(it)
+
+
+def _listing_key(entry: os.DirEntry[str]) -> tuple[int, str]:
+    try:
+        attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    except OSError:
+        attrs = 0
+    return (0 if attrs & winfs.FILE_ATTRIBUTE_DIRECTORY else 1, entry.name.casefold())
+
+
 def list_dir(ctx: FileContext, path: object) -> dict[str, Any]:
     """List the allowed roots (``path is None``) or the entries of one directory."""
     if path is None:
@@ -380,24 +407,22 @@ def list_dir(ctx: FileContext, path: object) -> dict[str, Any]:
         if not checked.is_dir:
             raise FileOperationFailed("io", "Dosya klasör olarak listelenemez")
         final = checked.final
-        entries: list[dict[str, Any]] = []
         try:
-            with os.scandir(final) as it:
-                for entry in it:
-                    described = _describe_child(entry, final, ctx)
-                    if described is not None:
-                        entries.append(described)
+            found = _scan_pinned(final, ctx)
         except OSError as e:
             raise _map_os_error(e) from e
 
+    # Cut before the per-entry work: judging and opening links is what costs.
+    found.sort(key=_listing_key)
+    truncated = len(found) > MAX_LIST_ENTRIES
+    entries = [d for e in found[:MAX_LIST_ENTRIES] if (d := _describe_child(e, final, ctx)) is not None]
     entries.sort(key=lambda item: (0 if item["type"] == "folder" else 1, item["name"].casefold()))
-    truncated = len(entries) > MAX_LIST_ENTRIES
     parent_dir = os.path.dirname(final)
     at_root = parent_dir == final or not filepolicy.is_inside_roots(parent_dir, ctx.resolved_roots)
     return {
         "path": final,
         "parent": None if at_root else parent_dir,
-        "entries": entries[:MAX_LIST_ENTRIES],
+        "entries": entries,
         "truncated": truncated,
     }
 
@@ -409,7 +434,7 @@ def stat(ctx: FileContext, path: object) -> dict[str, Any]:
     """Return metadata for a file or folder (folders include recursive item count up to 2001)."""
     with _open_read(path, ctx) as checked:
         if checked.is_dir:
-            items = _count_items(checked.final, limit=MAX_STAT_ITEMS)
+            items = _count_items(checked.final, ctx, limit=MAX_STAT_ITEMS)
             return {
                 "path": checked.final,
                 "type": "folder",
@@ -615,9 +640,8 @@ def search(
             break
         current = queue.popleft()
         try:
-            with os.scandir(current) as it:
-                entries = sorted(it, key=lambda e: e.name.casefold())
-        except OSError:
+            entries = sorted(_scan_pinned(current, ctx), key=lambda e: e.name.casefold())
+        except (OSError, PathNotAllowed, Blocked, FileChanged):
             continue
 
         for entry in entries:
@@ -728,12 +752,17 @@ def _fs_path(path: str | os.PathLike[str]) -> str:
 
 def _unlink_quiet(path: str | os.PathLike[str]) -> None:
     """Remove a temporary, backup or staging file, ignoring missing files."""
-    try:
-        os.unlink(_fs_path(path))
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        log.warning("Geçici dosya silinemedi: %s (%s)", os.fspath(path), e)
+    for attempt in range(4):
+        try:
+            os.unlink(_fs_path(path))
+            return
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            if attempt == 3:
+                log.warning("Geçici dosya silinemedi: %s (%s)", os.fspath(path), e)
+                return
+            time.sleep(0.05 * (attempt + 1))  # an antivirus or indexer may hold it briefly
 
 
 def _check_lexical_root(path: object, ctx: FileContext) -> str:
@@ -1047,6 +1076,7 @@ def _replace_existing_file(
     checked_path: str,
     data: bytes | Path,
     base_version: str,
+    require_hash: bool = False,
 ) -> dict[str, Any]:
     # Step 0: open_checked resolves links so a link's target is edited, not the link itself.
     try:
@@ -1114,7 +1144,9 @@ def _replace_existing_file(
                     if info.is_dir:
                         raise FileOperationFailed("io", "Klasör üzerine dosya yazılamaz")
                     _check_hard_links(held_final, info, ctx, write=True)
-                    current_version = _compute_handle_version(held, info, base_version)
+                    # Size and time can both be kept by an edit; small files are compared by content.
+                    weak = require_hash and base_version.startswith("s:") and info.size <= ctx.max_edit_bytes
+                    current_version = _compute_handle_version(held, info, "h:" if weak else base_version)
                 except (PathNotAllowed, Blocked, FileError):
                     raise
                 except OSError as e:
@@ -1196,6 +1228,8 @@ def write_bytes(
     path: object,
     data: bytes | Path,
     base_version: str | None,
+    *,
+    require_hash: bool = False,
 ) -> dict[str, Any]:
     """Create or atomically replace ``path`` following TASARIM §4.2."""
     checked_path = _check_lexical_root(path, ctx)
@@ -1205,7 +1239,7 @@ def write_bytes(
 
     if base_version is None:
         return _create_new_file(ctx, checked_path, validated_data)
-    return _replace_existing_file(ctx, checked_path, validated_data, base_version)
+    return _replace_existing_file(ctx, checked_path, validated_data, base_version, require_hash)
 
 
 # -------------------------------------------------------------- write_text
@@ -1231,7 +1265,7 @@ def write_text(
     if len(raw) > ctx.max_edit_bytes:
         raise FileTooLarge(len(raw), ctx.max_edit_bytes)
 
-    return write_bytes(ctx, path, raw, base_version)
+    return write_bytes(ctx, path, raw, base_version, require_hash=True)
 
 
 # ----------------------------------------------------------- create_folder
@@ -1294,8 +1328,24 @@ def _is_lstat_link(st: os.stat_result) -> bool:
     return stat_mod.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_REPARSE_TAGS
 
 
+def _check_link_names_for_delete(path: str, ctx: FileContext) -> None:
+    """The same hard-link rule a direct delete of this file would meet."""
+    try:
+        with winfs.open_handle(
+            path,
+            winfs.FILE_READ_ATTRIBUTES,
+            winfs.FILE_SHARE_ALL,
+            winfs.OPEN_EXISTING,
+            winfs.FILE_FLAG_OPEN_REPARSE_POINT,
+        ) as handle:
+            _check_hard_links(path, winfs.file_info(handle), ctx, write=True)
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+
 def _inspect_folder_for_delete(folder: str, ctx: FileContext) -> tuple[int, int]:
-    """Walk ``folder`` without following links; refuse secrets, .git, protected paths, links or >2000 items.
+    """Walk ``folder`` without following links; refuse secrets, .git, protected paths, links,
+    forbidden hard links, paths the bin cannot take or >2000 items.
 
     Returns ``(item_count, total_size_bytes)``.
     """
@@ -1314,6 +1364,11 @@ def _inspect_folder_for_delete(folder: str, ctx: FileContext) -> tuple[int, int]
             item_count += 1
             child_path = os.path.join(current, entry.name)
             filepolicy.judge(child_path, ctx.resolved_roots, ctx.protected, write=True)
+            if winfs.path_units(child_path) >= winfs.RECYCLE_MAX_PATH:
+                raise FileOperationFailed(
+                    "no_recycle_bin",
+                    "Klasörde yolu çok uzun bir öğe var; Geri Dönüşüm Kutusu'na taşınamaz, hiçbir şey silinmedi",
+                )
             try:
                 lstat = entry.stat(follow_symlinks=False)
             except OSError as e:
@@ -1327,6 +1382,7 @@ def _inspect_folder_for_delete(folder: str, ctx: FileContext) -> tuple[int, int]
                 stack.append(child_path)
             else:
                 total_size += int(lstat.st_size)
+                _check_link_names_for_delete(child_path, ctx)
     return item_count, total_size
 
 

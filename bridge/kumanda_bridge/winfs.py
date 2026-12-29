@@ -77,7 +77,9 @@ _FOF_NO_UI = _FOF_SILENT | _FOF_NOCONFIRMATION | _FOF_NOCONFIRMMKDIR | _FOF_NOER
 
 # 100-ns ticks between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01).
 _FILETIME_EPOCH_DIFF = 116_444_736_000_000_000
-_MAX_PATH_SHFILEOP = 260
+# Longest path the shell can move to the bin; beyond it, it deletes for good without a word.
+RECYCLE_MAX_PATH = 250
+_RECYCLE_MARGIN_BYTES = 8 * 1024 * 1024
 _LONG_PATH_THRESHOLD = 248
 _IO_CHUNK_SIZE = 65_536
 _MAX_LINK_BUF = 65_536
@@ -89,6 +91,10 @@ _VOLUME_GUID = re.compile(r"\{[0-9a-fA-F-]+\}")
 
 class NoRecycleBin(OSError):
     """Recycle Bin is unavailable or too small; permanent deletion is refused."""
+
+
+class RecycleUnconfirmed(OSError):
+    """The item is gone, but the Recycle Bin has no new entry for it."""
 
 
 class NonLocalFinalPath(OSError):
@@ -584,18 +590,61 @@ def _check_recycle_bin(path: str, size: int) -> None:
         raise NoRecycleBin("recycle bin has NukeOnDelete enabled")
     if not isinstance(max_mb, int) or max_mb <= 0:
         raise NoRecycleBin("recycle bin MaxCapacity is unavailable")
-    if size >= max_mb * 1024 * 1024:
+    capacity = max_mb * 1024 * 1024
+    # Margin: cluster rounding and the bin's own index files.
+    if size + min(capacity // 10, _RECYCLE_MARGIN_BYTES) >= capacity:
         raise NoRecycleBin("item exceeds recycle bin MaxCapacity")
+
+
+def path_units(path: str) -> int:
+    """Length as Windows counts it (UTF-16 code units)."""
+    return len(path.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _bin_index_files(drive: str) -> set[str]:
+    """Every ``$I`` file this user can see in the drive's Recycle Bin."""
+    found: set[str] = set()
+    base = f"{drive}:\\$Recycle.Bin"
+    try:
+        owners = os.listdir(base)
+    except OSError:
+        return found
+    for owner in owners:
+        folder = os.path.join(base, owner)
+        try:
+            names = os.listdir(folder)
+        except OSError:  # another user's bin
+            continue
+        found.update(os.path.join(folder, n) for n in names if n[:2].upper() == "$I")
+    return found
+
+
+def bin_original_path(index_file: str) -> str | None:
+    """The original path recorded in a ``$I`` file (versions 1 and 2)."""
+    try:
+        with open(index_file, "rb") as f:
+            data = f.read(65_536)
+    except OSError:
+        return None
+    version = int.from_bytes(data[:8], "little")
+    if version == 2:
+        raw = data[28 : 28 + 2 * int.from_bytes(data[24:28], "little")]
+    elif version == 1:
+        raw = data[24 : 24 + 520]
+    else:
+        return None
+    return raw.decode("utf-16-le", "replace").split("\0", 1)[0]
 
 
 def recycle(path: str, size: int) -> None:
     """Move ``path`` to the Recycle Bin, raising ``NoRecycleBin`` rather than deleting permanently."""
     _require_windows()
-    if path.startswith("\\\\?\\") or len(path) >= _MAX_PATH_SHFILEOP:
+    if path.startswith("\\\\?\\") or path_units(path) >= RECYCLE_MAX_PATH:
         raise OSError(errno.ENAMETOOLONG, "SHFileOperationW does not support extended or long paths")
     if len(path) < 3 or not ("A" <= path[0].upper() <= "Z") or path[1:3] != ":\\":
         raise OSError(errno.EINVAL, "recycle requires a local drive-letter path")
     _check_recycle_bin(path, size)
+    before = _bin_index_files(path[0])
     # Double-NUL-terminated buffer kept alive across SHFileOperationW.
     from_buf = ctypes.create_unicode_buffer(path + "\0")
     op = _SHFILEOPSTRUCTW(
@@ -612,6 +661,15 @@ def recycle(path: str, size: int) -> None:
         raise OSError(f"SHFileOperationW failed (0x{rc:x})")
     if op.fAnyOperationsAborted:
         raise OSError("SHFileOperationW aborted")
+    # "Success" is also what a permanent delete returns: ask the bin itself.
+    wanted = os.path.normcase(path)
+    for index_file in _bin_index_files(path[0]) - before:
+        original = bin_original_path(index_file)
+        if original is not None and os.path.normcase(original) == wanted:
+            return
+    if os.path.lexists(path):
+        raise OSError("SHFileOperationW left the item in place")
+    raise RecycleUnconfirmed("item is gone and not in the Recycle Bin")
 
 
 def recycle_bin_stats(drive_root: str) -> tuple[int, int]:

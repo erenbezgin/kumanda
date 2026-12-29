@@ -102,6 +102,14 @@ def normalize_path(path: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.realpath(_expand(os.fspath(path))))
 
 
+def unchanged_roots(roots: Sequence[str]) -> list[str]:
+    """The roots that still are where they were when the config was loaded (stored resolved).
+
+    A root since replaced by a junction or link would otherwise move the fence with it.
+    """
+    return [r for r in roots if normalize_path(r) == os.path.normcase(os.path.abspath(r))]
+
+
 def is_path_allowed(path: str | os.PathLike[str], roots: Sequence[str]) -> bool:
     """True if `path` is one of `roots` or inside one. Empty roots allow nothing.
 
@@ -168,6 +176,7 @@ def resolve_session_cwd(cwd: object, roots: Sequence[str]) -> str:
     if not os.path.isabs(expanded):
         raise PathNotAllowed("cwd mutlak bir yol olmalı")
     real = os.path.realpath(expanded)
+    roots = unchanged_roots(roots)
     if not os.path.isdir(real):
         raise PathNotAllowed(f"klasör bulunamadı: {cwd}")
     if not is_path_allowed(real, roots):
