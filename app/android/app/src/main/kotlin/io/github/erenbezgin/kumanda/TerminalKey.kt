@@ -101,7 +101,7 @@ class TerminalKeyChannel(
             }
             val biometricManager = activity.getSystemService(BiometricManager::class.java)
             val canAuth = biometricManager?.canAuthenticate(ALLOWED_AUTHENTICATORS)
-                ?: BiometricManager.BIOMETRIC_STATUS_UNKNOWN
+                ?: BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
             if (canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
                 result.error("no_screen_lock", NO_SCREEN_LOCK_MESSAGE, null)
                 return
@@ -197,7 +197,7 @@ class TerminalKeyChannel(
 
         val biometricManager = activity.getSystemService(BiometricManager::class.java)
         val canAuth = biometricManager?.canAuthenticate(ALLOWED_AUTHENTICATORS)
-            ?: BiometricManager.BIOMETRIC_STATUS_UNKNOWN
+            ?: BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
         if (canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
             message.fill(0)
             result.error("no_screen_lock", NO_SCREEN_LOCK_MESSAGE, null)
