@@ -370,6 +370,10 @@ class ClientConnection:
 
     # ------------------------------------------------------------ handlers
 
+    def token_current(self) -> bool:
+        """False once `rotate-token` has replaced the token this client signed in with."""
+        return self._token == self.bridge.token
+
     async def _initialize_again(self, params: dict[str, Any]) -> Any:
         raise s.RpcError(s.INVALID_REQUEST, "already initialized")
 
@@ -510,7 +514,8 @@ class ClientConnection:
             raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
 
     async def _git_status(self, params: dict[str, Any]) -> Any:
-        return await self._in_repo(params, gitview.status)
+        ctx = self.bridge.features.ctx
+        return await self._in_repo(params, lambda git, root: gitview.status(git, root, ctx=ctx))
 
     async def _git_log(self, params: dict[str, Any]) -> Any:
         limit = params.get("limit", gitview.LOG_DEFAULT_LIMIT)
@@ -525,7 +530,8 @@ class ClientConnection:
 
     async def _git_diff(self, params: dict[str, Any]) -> Any:
         commit, file = params.get("commit"), params.get("file")
-        result = await self._in_repo(params, lambda git, root: gitview.diff(git, root, commit=commit, file=file))
+        result = await self._in_repo(params, lambda git, root: gitview.diff(
+            git, root, commit=commit, file=file, ctx=self.bridge.features.ctx))
         if result.get("commit"):
             gitview.mark_sessions([result["commit"]], self.bridge.store.list_sessions(1000), result["root"])
         return result

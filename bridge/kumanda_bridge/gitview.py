@@ -10,8 +10,10 @@ Safety:
   ``--``;
 - nothing that can run repository-configured programs: no external diff, no
   textconv, no fsmonitor, no pager; no optional locks, no credential prompts;
-- files the rule engine calls secret (.env, keys, credentials) are listed by
-  name, but their content is never read or sent (``blocked: "secret_file"``);
+- the file policy of the file API applies per file (secret names on the file or a
+  parent folder, final path, hard links): a refused file is listed by name, but
+  its content is never read or sent (``blocked: <reason>``); untracked names that
+  resolve outside allowed_roots are left out altogether;
 - output is capped (raw bytes, per file and in total) and marked truncated.
 
 All functions are blocking; the server calls them in a worker thread.
@@ -29,7 +31,9 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+from . import filepolicy, winfs
 from .config import PathNotAllowed, is_path_allowed, resolve_session_cwd
+from .filepolicy import Blocked, FileContext
 from .rules import NEVER_SECRET, is_secret
 
 GIT_TIMEOUT_SECONDS = 20.0
@@ -231,33 +235,72 @@ def parse_numstat_z(data: str) -> dict[str, tuple[int | None, int | None]]:
     return counts
 
 
-def _read_untracked(root: str, path: str) -> str | None:
-    """A small untracked text file's content; None if binary, large, a link or unreadable."""
-    full = os.path.join(root, path)
+def _full(root: str, path: str) -> str:
+    return os.path.normpath(os.path.join(root, path))
+
+
+def _blocked(root: str, path: str, ctx: FileContext) -> str | None:
+    """Why the content of repository file ``path`` must stay on the PC, or None.
+
+    The name and every parent folder are judged, then, for what is on disk, the
+    final path (junctions, links) and every hard-link name.
+    """
+    full = _full(root, path)
     try:
-        if os.path.islink(full) or os.path.getsize(full) > MAX_UNTRACKED_FILE_BYTES:
-            return None
-        with open(full, "rb") as f:
-            data = f.read(MAX_UNTRACKED_FILE_BYTES + 1)
+        filepolicy.judge(full, ctx.resolved_roots, ctx.protected)
+        with filepolicy.open_checked(full, ctx, access=winfs.FILE_READ_ATTRIBUTES):
+            pass
+    except PathNotAllowed:
+        return filepolicy.BLOCKED_OUTSIDE
+    except Blocked as e:
+        return e.reason
+    except FileNotFoundError:  # deleted: only the name was there to judge
+        return None
     except OSError:
+        return filepolicy.BLOCKED_OUTSIDE
+    return NEVER_SECRET if is_secret(path) else None
+
+
+def _listed_outside(root: str, path: str, ctx: FileContext) -> bool:
+    """An untracked name found through a folder that leads outside the roots."""
+    parent = os.path.realpath(os.path.dirname(_full(root, path)))
+    return not filepolicy.is_inside_roots(parent, ctx.resolved_roots)
+
+
+def _read_untracked(root: str, path: str, ctx: FileContext) -> str | None:
+    """A small untracked text file's content; None if refused, binary, large, a link or unreadable."""
+    full = _full(root, path)
+    try:
+        if os.path.islink(full):
+            return None
+        with filepolicy.open_checked(full, ctx) as checked:
+            if checked.is_dir or checked.size > MAX_UNTRACKED_FILE_BYTES:
+                return None
+            data = checked.handle.read(MAX_UNTRACKED_FILE_BYTES + 1)
+    except (OSError, PathNotAllowed, Blocked):
         return None
     if b"\0" in data:
         return None
     return data.decode("utf-8", errors="replace")
 
 
-def status(git: str, root: str) -> dict[str, Any]:
+def status(git: str, root: str, *, ctx: FileContext | None = None) -> dict[str, Any]:
+    ctx = ctx or FileContext(roots=(root,))
     out, _ = run_git(git, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], root)
     info = parse_status(_text(out))
     base = "HEAD" if info["head"] else EMPTY_TREE
     numstat, _ = run_git(git, ["diff", "--numstat", "-z", "--find-renames", "--no-ext-diff", "--no-textconv",
                                base, "--"], root)
     counts = parse_numstat_z(_text(numstat))
-    files = info["files"]
+    files = [e for e in info["files"]
+             if e["kind"] != "untracked" or not _listed_outside(root, e["path"], ctx)]
     for entry in files[:MAX_STATUS_FILES]:
         added, deleted = counts.get(entry["path"], (0, 0))
-        if entry["kind"] == "untracked" and not _is_hidden(entry["path"]):
-            content = _read_untracked(root, entry["path"])
+        if _is_hidden(entry["path"], entry["oldPath"]) or any(
+                _blocked(root, p, ctx) for p in (entry["path"], entry["oldPath"]) if p):
+            added, deleted = 0, 0  # not even the line counts of a refused file
+        elif entry["kind"] == "untracked":
+            content = _read_untracked(root, entry["path"], ctx)
             added, deleted = (None, None) if content is None else (len(content.splitlines()), 0)
         entry["additions"], entry["deletions"] = added or 0, deleted or 0
         entry["binary"] = added is None
@@ -473,23 +516,41 @@ def _is_hidden(*paths: str | None) -> bool:
     return not known or any(is_secret(p) for p in known)
 
 
-def _hide_secrets(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _hide_refused(
+    root: str, files: list[dict[str, Any]], ctx: FileContext, *, on_disk: bool
+) -> list[dict[str, Any]]:
+    """``on_disk``: the patch came from the working tree, so where the file really is counts."""
     for entry in files:
-        entry["blocked"] = NEVER_SECRET if _is_hidden(entry["path"], entry["oldPath"]) else None
-        if entry["blocked"]:
+        paths = [p for p in (entry["path"], entry["oldPath"]) if p]
+        reason = NEVER_SECRET if _is_hidden(*paths) else None
+        for path in paths:
+            if reason:
+                break
+            if on_disk:
+                reason = _blocked(root, path, ctx)
+            else:  # history: the content comes from git's objects, only the name is judged
+                try:
+                    filepolicy.judge(_full(root, path), ctx.resolved_roots, ctx.protected)
+                except PathNotAllowed:
+                    reason = filepolicy.BLOCKED_OUTSIDE
+                except Blocked as e:
+                    reason = e.reason
+        entry["blocked"] = reason
+        if reason:
             entry["patch"], entry["truncated"] = None, False
     return files
 
 
-def _untracked_diffs(git: str, root: str, file: str | None) -> list[dict[str, Any]]:
+def _untracked_diffs(git: str, root: str, file: str | None, ctx: FileContext) -> list[dict[str, Any]]:
     args = ["ls-files", "--others", "--exclude-standard", "-z", "--"]
     if file:
         args.append(f":(literal){file}")
     out, _ = run_git(git, args, root)
     entries = []
-    for path in [p for p in _text(out).split("\0") if p][:MAX_UNTRACKED_DIFF_FILES]:
-        hidden = _is_hidden(path)
-        content = None if hidden else _read_untracked(root, path)
+    names = [p for p in _text(out).split("\0") if p and not _listed_outside(root, p, ctx)]
+    for path in names[:MAX_UNTRACKED_DIFF_FILES]:
+        hidden = _is_hidden(path) or _blocked(root, path, ctx) is not None
+        content = None if hidden else _read_untracked(root, path, ctx)
         entry: dict[str, Any] = {"path": path, "oldPath": None, "status": "untracked", "additions": 0,
                                  "deletions": 0, "binary": content is None and not hidden, "patch": None,
                                  "truncated": False}
@@ -504,8 +565,10 @@ def _untracked_diffs(git: str, root: str, file: str | None) -> list[dict[str, An
     return entries
 
 
-def diff(git: str, root: str, *, commit: object = None, file: object = None) -> dict[str, Any]:
+def diff(git: str, root: str, *, commit: object = None, file: object = None,
+         ctx: FileContext | None = None) -> dict[str, Any]:
     """The changes of one commit (against its first parent), or of the working tree against HEAD."""
+    ctx = ctx or FileContext(roots=(root,))
     relative = check_file(root, file)
     pathspec = [f":(literal){relative}"] if relative else []
     common = ["--patch", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
@@ -525,7 +588,7 @@ def diff(git: str, root: str, *, commit: object = None, file: object = None) -> 
         base = "HEAD" if _has_head(git, root) else EMPTY_TREE
         out, raw_truncated = run_git(git, ["diff", *common, base, "--", *pathspec], root)
         files, truncated = parse_patch(_text(out))
-        files += _untracked_diffs(git, root, relative)
-    result["files"] = _hide_secrets(files)
+        files += _untracked_diffs(git, root, relative, ctx)
+    result["files"] = _hide_refused(root, files, ctx, on_disk=commit is None)
     result["truncated"] = truncated or raw_truncated
     return result
