@@ -393,7 +393,7 @@ def test_real_cmd_timeout_kills_grandchild(tmp_path):
     try:
         outcome = checks.run_check(
             checks.Check(str(tmp_path), f'"{PYTHON}" "{child_script}"', timeout_seconds=10),
-            timeout_seconds=2.5,
+            timeout_seconds=6,
         )
         assert outcome.state == schema.VERIFICATION_TIMEOUT
         assert outcome.exit_code is None

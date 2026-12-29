@@ -228,6 +228,10 @@ Ayrıntılar:
 Uygulamanın "Değişiklikler" sekmesi içindir. Üç yöntemde de `path` bir repo ya da
 repo içindeki bir klasördür; `allowed_roots` içinde olmalı, **reponun kökü de**
 `allowed_roots` içinde olmalıdır (kökü izinli kökün üstünde olan repo `-32001` alır).
+Dosya API'sinin kuralları dosya dosya burada da geçerlidir: ad ve her üst klasör, diskteki
+dosyanın gerçek (junction/link sonrası) yolu ve her sabit bağlantı adı denetlenir.
+Takip edilmeyen ve gerçek klasörü izinli köklerin dışında kalan adlar hiç listelenmez;
+reddedilen dosyaların `git/status` sayıları 0'dır.
 Repo değilse `-32006`, git başarısız olursa ya da yoksa `-32007`. Köprü git'i shell
 olmadan argüman listesiyle çalıştırır; harici diff, textconv, fsmonitor ve pager
 kapalıdır, isteğe bağlı kilitler alınmaz. Hiçbir yöntem repoyu değiştirmez.
@@ -258,9 +262,11 @@ aralığına bakılarak yapılır. Sonraki sayfa için `skip` = şimdiye kadar a
   `status`: `modified`, `added`, `deleted`, `renamed`, `untracked`. `patch` ilk `@@`
   satırından başlayan hunk metnidir. Dosya başına 2000 satır / 64.000 karakter, toplam
   600.000 karakter; aşan dosyanın `patch`'i kısaltılır (toplam aşılırsa `null`) ve
-  `truncated: true` olur. Sayılar her zaman tamdır. Gizli dosyaların (`.env`, anahtar,
-  kimlik bilgisi) yalnızca adı gelir: `patch: null`, `blocked: "secret_file"`; diğerlerinde
-  `blocked` `null`'dır. Takip edilmeyen gizli dosyanın içeriği hiç okunmaz, sayıları 0'dır.
+  `truncated: true` olur. Sayılar her zaman tamdır. Reddedilen dosyaların yalnızca adı gelir:
+  `patch: null`, `blocked`: `secret_file` (`.env`, anahtar, kimlik bilgisi), `outside`,
+  `hard_link`, `git_internals`, `bridge_files` ya da `temp`; diğerlerinde `blocked` `null`'dır.
+  `commit` görünümünde içerik git nesnelerinden gelir, yalnızca ad denetlenir. Takip
+  edilmeyen reddedilmiş dosyanın içeriği hiç okunmaz, sayıları 0'dır.
 
   ```json
   → {"jsonrpc": "2.0", "id": 5, "method": "folders/list", "params": {"path": "C:\\projeler"}}
@@ -296,6 +302,14 @@ için `duration` yoktur.
   komutta klasör dışını gösteren yol, ve config.toml'daki `approvals.never_auto_commands`
   / `never_auto_paths`. Komutlar karşılaştırılmadan önce küçük harfe çevrilir;
   PowerShell (`` ` ``) ve cmd (`^`) kaçışları, tırnaklar ve uzun tireler (–) temizlenir.
+  Köprü ya da masaüstü uygulaması (`kumanda_bridge`, `kumanda_desktop`, `kumanda.exe`)
+  anahtar/kontrol sözcükleriyle (`switch…`, `turn_on`, `terminal.key`, `checks`,
+  `check set|remove`, `rotate…`) birlikte geçen komutlar ve masaüstü uygulamasını başlatan
+  komutlar da böyledir.
+- **Sorulmadan reddedilen (her modda, `ask` dahil):** veri klasöründeki `switches.json`,
+  `checks.json`, `token` ve `terminal.key` dosyalarını düzenleme istekleri. İstemciye istek
+  gönderilmez; `permission_resolved` olayı `optionId: "deny"`,
+  `decidedBy: "rule:bridge_files"` ile gelir. (Kabuk komutuyla yazma sorulur.)
 - **Codex:** sandbox'sız çalıştığı için `all` hiç sunulmaz; `edits`'te yalnızca dosya
   değişikliği onayları otomatik olur, shell komutları ve ek izin istekleri her zaman
   sorulur.
@@ -684,6 +698,18 @@ klasör dışına çıkan bağlantılar telefondan hiçbir şekilde açılamaz.
 **Sürüm ve çakışma.** `version` opak bir metindir (`read`/`write`: içerik özeti,
 `stat`/`download`: boyut ve zaman). Köprü değiştirmeden önce yeniden hesaplar; farklıysa
 `-32010` döner ve `data.version` güncel sürümdür. Zorla yazma parametresi yoktur.
+`files/write` ile var olan ve 512 KB'ı aşmayan bir dosyanın üzerine yazmak `h:` (içerik)
+sürümü ister: `s:` sürümü `-32010` (`reason: "changed"`, `data.version` güncel `h:`)
+alır. Daha büyük dosyalarda, yüklemede ve silmede `s:` sürümü geçerlidir.
+
+**Silme** yalnızca Geri Dönüşüm Kutusu'na taşır. Kendisinin ya da içindeki herhangi bir
+öğenin tam yolu 250 karakter ve üstüyse, ya da boyut (payla birlikte) kutuya sığmıyorsa
+hiçbir şeye dokunulmadan reddedilir (`-32014`, `no_recycle_bin`; tek dosyanın uzun yolu
+`io`). Klasör içindeki sabit bağlantılar da denetlenir (`-32011`, `hard_link`).
+`{recycled: true}` yalnızca kutuda o yol için yeni bir kayıt görülünce döner; öğe gitmiş
+ama kayıt yoksa `-32014`, `reason: "not_in_bin"`.
+
+Sırada bekleyen bir değişiklik, bağlantı koptuysa ya da token yenilendiyse uygulanmaz.
 
 **Metin ve boyut.** Düzenleme sınırı diskte 512 KB; en kötü JSON kaçışında bile iki yön de
 4 MB mesaj sınırının altında kalır. `encoding`: `utf-8`, `utf-8-sig`, `utf-16-le`,
@@ -726,11 +752,20 @@ toplamı) 10 dakika `too_many_attempts` demektir.
 | `terminal/open` | `cwd`, `cols`, `rows` | `{terminalId, shell, cwd, cols, rows}`; bağlı olarak açılır | `-32001`, `-32008`, `-32014`, `-32015`, `-32017` |
 | `terminal/list` | — | `{terminals: [{terminalId, cwd, createdAt, state, exitCode, start, end}]}` | `-32008`, `-32015` |
 | `terminal/attach` | `terminalId`, `fromOffset?` | `{start, end, cols, rows}`, ardından çıktı | `-32008`, `-32015`, `-32016` |
-| `terminal/detach` | `terminalId` | `{}` | `-32015`, `-32016` |
-| `terminal/input` | `terminalId`, `data` (≤ 64 KB UTF-8) | `{}` | `-32008`, `-32015`, `-32016`, `-32017` |
-| `terminal/resize` | `terminalId`, `cols` 20–500, `rows` 5–200 | `{}` | `-32015`, `-32016` |
+| `terminal/detach` | `terminalId` | `{}` | `-32008`, `-32015`, `-32016` |
+| `terminal/input` | `terminalId`, `data` (≤ 64 KB UTF-8), `auto?` (bool) | `{}` | `-32008`, `-32015`, `-32016`, `-32017` |
+| `terminal/resize` | `terminalId`, `cols` 20–500, `rows` 5–200 | `{}` | `-32008`, `-32015`, `-32016` |
 | `terminal/ack` | `terminalId`, `offset` (bildirim) | — | |
-| `terminal/close` | `terminalId` | `{}` | `-32015`, `-32016` |
+| `terminal/close` | `terminalId` | `{}` | `-32008`, `-32015`, `-32016` |
+
+`input` ve `resize` yalnızca sekmenin bağlı olduğu bağlantıdan kabul edilir (yoksa
+`-32016`; önce `attach`). Anahtar kapalıyken `detach`, `resize` ve `close` de `-32008`
+alır; bu çağrı zaten bütün sekmeleri `switched_off` ile kapatır.
+
+`auto: true`: veriyi kullanıcı değil emülatör üretti (bir sorguya otomatik cevap). Shell'e
+yazılır ama boşta süresini uzatmaz. İşaretsiz gelen ve tamamı bilinen cevap dizilerinden
+(DA1/2/3, DSR, CPR, boyut, mod, odak, OSC, DCS) oluşan girdi de uzatmaz; cevapla karışık
+yazılan metin kullanımdır.
 
 Sunucudan gelen bildirimler (yalnızca ilgili bağlantıya; `seq` ve geçmiş yoktur):
 
@@ -770,7 +805,11 @@ Tuşlar sıradan girdidir (Ctrl+C `\u0003`, Tab `\t`, oklar `\u001b[A`…`D`).
   süreç ağacında değildir; sekme kapanınca yaşamaya devam edebilirler.
 - Anahtarlar telefon protokolünü durdurur, bilgisayarda zaten çalışan kodu değil: bu
   Windows kullanıcısıyla çalışan her program (onaylanmış bir agent komutu, terminalin
-  kendisi) `switches.json`'u değiştirebilir.
+  kendisi) `switches.json`, `checks.json`, `token` ve `terminal.key` dosyalarını ve
+  köprünün kendi kodunu her zaman değiştirebilir. Onay kuralları bunu yalnızca zorlaştırır;
+  komut metnine bakarak her yolu yakalayamaz.
+- Git görünümü ve klasör silme önce denetler, sonra git ya da Windows dosyayı kendisi
+  okur/taşır; bu arada bilgisayarda çalışan bir program dosyayı değiştirebilir.
 - Dosya yazma açıkken bir projedeki dosyaları değiştirmek, orada kod çalıştırmaya yakındır
   (`package.json`, `.vscode/tasks.json`, agent hook'ları).
 - Windows PowerShell geçmiş dosyası (PSReadLine) terminalde yazılan komutları her zamanki
