@@ -11,7 +11,7 @@ Aşağıda her öğe iki gruptan birine girer:
 - **ACP**: ACP'deki ad ve biçimle aynı.
 - **uzantı**: kumanda'ya özgü. ACP'de yok ya da farklı.
 
-Bölüm 9'da tam eşleme tablosu var.
+Bölüm 9'da tam eşleme tablosu var. Dosyalar bölüm 11'de, terminal bölüm 12'de.
 
 ---
 
@@ -94,7 +94,9 @@ Cevap:
   "latestSeq": 57,
   "replay": {"count": 16, "truncated": false},
   "pendingPermissions": 1,
-  "permissionTimeoutSeconds": 600
+  "permissionTimeoutSeconds": 600,
+  "features": {"files": {"write": false, "maxEditBytes": 524288, "maxTransferBytes": 104857600, "chunkBytes": 262144},
+               "terminal": {"enabled": false, "paired": false, "idleSeconds": 600, "maxTabs": 4}}
 }}
 ```
 
@@ -152,6 +154,8 @@ onay istekleri, ardından canlı akış.
 | `git/log` | `path`, `limit?` (1–200, varsayılan 50), `skip?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `git/diff` | `path`, `commit?`, `file?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `session/set_approval_mode` | `sessionId`, `mode`, `duration?` | `{mode, duration, expiresAt}` | `-32002`, `-32602` | uzantı, bölüm 3.2 |
+| `files/*` | bölüm 11 | | | uzantı |
+| `terminal/*` | bölüm 12 | | | uzantı |
 
 Ayrıntılar:
 
@@ -472,6 +476,19 @@ session/new ──► idle ──session/prompt──► running ──turn_end�
 | `-32005` | IDE not available | `ide/open`: IDE bulunamadı ya da başlatılamadı |
 | `-32006` | not a repository | `git/*`: klasör bir git reposu değil |
 | `-32007` | git failed | `git/*`: git yok ya da hata verdi (mesajda ilk satırı) |
+| `-32008` | feature disabled | Dosya değiştirme ya da terminal kullanılamıyor. `data`: `{feature: "files_write" \| "terminal", reason: "switched_off" \| "insecure_transport" \| "elevated"}` |
+| `-32009` | file not found | Dosya, klasör ya da `uploadId` yok |
+| `-32010` | file changed | `data`: `{reason: "changed" \| "exists" \| "gone", version?, size?, modifiedAt?}` |
+| `-32011` | file blocked | `data`: `{reason}` (bölüm 11.2) |
+| `-32012` | too large | `data`: `{size, max}` |
+| `-32013` | not text | `data`: `{size}` |
+| `-32014` | file operation failed | `data`: `{reason: "in_use" \| "read_only" \| "access_denied" \| "disk_full" \| "encoding" \| "no_recycle_bin" \| "bad_offset" \| "bad_hash" \| "busy" \| "io"}`. Denetim kaydı yazılamazsa değişiklik yapılmaz ve `io` döner (`terminal/open` için de). |
+| `-32015` | terminal locked | `data`: `{reason: "unlock_required" \| "idle" \| "not_paired" \| "bad_proof" \| "too_many_attempts"}` |
+| `-32016` | terminal not found | Böyle bir sekme yok |
+| `-32017` | terminal failed | `data`: `{reason: "start" \| "max_tabs" \| "input_full"}` |
+
+İzinli köklerin dışındaki bir yol, var olsun olmasın, her zaman `-32001`'dir. Hata
+mesajları Türkçedir; dosya içeriği ya da terminal girdisi taşımaz.
 
 WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşımı,
 `1013` istemci mesajları yeterince hızlı okumuyor (kuyruk doldu).
@@ -535,6 +552,8 @@ WebSocket kapanış kodları: `4401` yetkisiz, `4408` `initialize` zaman aşım�
 - Prompt yalnızca metin olabilir.
 - Köprü araçları kendi bilgisayarında çalıştırır. Bu yüzden ACP'nin istemci tarafı
   `fs/*` ve `terminal/*` yetenekleri kullanılmaz.
+- `files/*` ve `terminal/*` yöntemleri (bölüm 11, 12) adları benzese de ACP'deki
+  değildir: istemci köprüdeki dosyaları ve terminali kullanır.
 
 ## 10. Agent'lar
 
@@ -595,3 +614,141 @@ seçilemezse oturum `-32004` ile açılmaz. Araç güncellemelerindeki `name` al
 | `codex-cli` | `thread/start.model` | her `turn/start.effort` |
 | `gemini-cli` | `--acp -m <model>` | yok |
 | `antigravity` | `session/set_model` (`<model>-<effort>`) | model kimliğinde |
+
+---
+
+## 11. Dosyalar (uzantı)
+
+Bütün `path` değerleri köprünün döndürdüğü mutlak Windows yollarıdır. `~` ve `%DEĞİŞKEN%`
+açılmaz. Listeleme, okuma, arama ve indirme izinli köklerde her zaman açıktır. **Diski
+değiştiren her yöntem** üç şart ister: PC'deki `files_write` anahtarı açık olmalı
+(`python -m kumanda_bridge switch files-write on`; her çağrıda diskten okunur), TCP
+bağlantısının karşı ucu loopback olmalı (Tailscale serve ve adb öyle gelir; düz LAN
+bağlantısı reddedilir) ve köprü yönetici olarak çalışmıyor olmalı. Aksi `-32008`.
+Anahtarı hiçbir RPC yöntemi değiştiremez.
+
+### 11.1 `features` ve `features/changed`
+
+`initialize` cevabındaki `features` nesnesi, PC'de bir anahtar ya da terminal anahtarı
+değişince (en geç ~1 sn) `features/changed` bildirimiyle yeniden gönderilir:
+`{"features": {"files": {...}, "terminal": {...}}}`.
+
+### 11.2 Yöntemler
+
+| Yöntem | Parametreler | Sonuç | `-32602`, `-32001`, `-32011` dışındaki hatalar |
+|---|---|---|---|
+| `files/list` | `path?` (yoksa kökler) | `{path, parent, entries: [Entry], truncated}` | `-32009`, `-32014` |
+| `files/stat` | `path` | `{path, type, size, modifiedAt, version, items?}` (`items`: klasördeki öğe sayısı, en çok 2001) | `-32009` |
+| `files/read` | `path` | `{path, text, encoding, eol, editable, size, version}` | `-32009`, `-32012`, `-32013`, `-32014` |
+| `files/search` | `path`, `query` (1–200 karakter), `in`: `name`\|`content`, `caseSensitive?` | `{matches: [{path, line?, preview?}], truncated, reason?}` | `-32009` |
+| `files/download` | `path`, `offset`, `length?` (≤ `chunkBytes`), `version?` (`offset` > 0 ise zorunlu) | `{data: base64, offset, size, version, eof}` | `-32009`, `-32010`, `-32012`, `-32014` |
+| `files/write` | `path`, `text` (yalnızca LF), `encoding`, `eol`, `baseVersion` (metin; `null` = dosya olmamalı; alan zorunlu) | `{path, size, version}` | `-32008`, `-32009`, `-32010`, `-32012`, `-32014` |
+| `files/create_folder` | `path` | `{path}` | `-32008`, `-32009`, `-32010`, `-32014` |
+| `files/upload_begin` | `path`, `size`, `baseVersion` | `{uploadId, chunkBytes}` | `-32008`, `-32010`, `-32012`, `-32014` |
+| `files/upload_chunk` | `uploadId`, `offset`, `data` (base64) | `{received}` | `-32008`, `-32009`, `-32014` |
+| `files/upload_commit` | `uploadId`, `sha256` | `{path, size, version}` | `-32008`, `-32009`, `-32010`, `-32014` |
+| `files/upload_abort` | `uploadId` | `{}` (anahtar kapalıyken de çalışır) | |
+| `files/delete` | `path`, `version` (dosya), `items` (klasör: kullanıcıya gösterilen sayı) | `{recycled: true}` | `-32008`, `-32009`, `-32010`, `-32014` |
+
+`Entry`: `{name, path, type: "file"|"folder", size, modifiedAt, hidden, link, blocked}`.
+Sıra: önce klasörler, sonra ada göre; en çok 2000 öğe. Boş yeni dosya, `text: ""` ve
+`baseVersion: null` ile `files/write`'tır. `blocked` `null` ya da bir nedendir:
+`secret_file`, `git_internals`, `bridge_files`, `temp`, `outside`; `hard_link` yalnızca
+dosya açılırken görülür. Gizli dosyalar, `.git`, köprünün kendi dosyaları ve izinli
+klasör dışına çıkan bağlantılar telefondan hiçbir şekilde açılamaz.
+
+**Sürüm ve çakışma.** `version` opak bir metindir (`read`/`write`: içerik özeti,
+`stat`/`download`: boyut ve zaman). Köprü değiştirmeden önce yeniden hesaplar; farklıysa
+`-32010` döner ve `data.version` güncel sürümdür. Zorla yazma parametresi yoktur.
+
+**Metin ve boyut.** Düzenleme sınırı diskte 512 KB; en kötü JSON kaçışında bile iki yön de
+4 MB mesaj sınırının altında kalır. `encoding`: `utf-8`, `utf-8-sig`, `utf-16-le`,
+`utf-16-be` ya da Windows ANSI kod sayfası; `eol`: `lf`, `crlf`, `mixed`. `mixed` dosya,
+kullanıcı `lf` ya da `crlf` seçene kadar salt okunurdur. Aktarım sınırı
+`files.max_transfer_mb` (varsayılan 100). Parçalar 256 KB'dir ve tek tek istenir.
+
+**Yükleme** önce `<data_dir>/uploads` altında hazırlanır; hedef klasör dosyayı yalnızca
+`upload_commit` ile görür. `offset` alınan bayt sayısına eşit olmalı, bağlantı başına en
+çok 2 yükleme açılabilir. Bağlantı kopunca, anahtar kapanınca, token yenilenince ve köprü
+yeniden başlayınca silinir. Yükleme yalnızca onu açan bağlantıya aittir.
+
+**Arama** yalnızca düz metindir (regex yok). Sınırlar: 200 eşleşme, 20.000 dosya, 10 sn,
+içerikte 1 MB'den küçük dosyalar. `reason`: `max_matches`, `max_files`, `timeout`,
+`cancelled`. Aynı bağlantıdaki yeni arama ya da bağlantının kopması eskisini iptal eder.
+
+## 12. Terminal (uzantı)
+
+PC'deki `terminal` anahtarı açık olmalı (`switch terminal on`, QR'ı gösterir), bağlantının
+karşı ucu loopback olmalı ve köprü yönetici olarak çalışmamalı. Token tek başına yetmez:
+telefonun QR'dan aldığı 32 baytlık terminal anahtarı da gerekir.
+
+### 12.1 Kilit açma
+
+`terminal/challenge` → `{nonce, expiresInSeconds: 60}`. Nonce tek kullanımlıktır ve
+bağlantıya bağlıdır. `mac = base64url(HMAC-SHA256(anahtar,
+"kumanda-terminal-unlock-v1\0" + nonce))` (dolgusuz; anahtar, QR'daki base64url metnin
+çözülmüş 32 baytı; `nonce` ASCII metin olarak) ile `terminal/unlock` →
+`{grant, idleSeconds}`. Kopan bağlantıdan sonra `{grant}` ile devam edilir. Son kullanım
+yalnızca kilit açma, `open` ve `input` ile yenilenir. Süre dolunca `terminal/locked`
+gelir, sekmeler ayrılır, shell çalışmaya devam eder. 5 hatalı kanıt (bütün bağlantılar
+toplamı) 10 dakika `too_many_attempts` demektir.
+
+### 12.2 Yöntemler
+
+| Yöntem | Parametreler | Sonuç | `-32602` dışındaki hatalar |
+|---|---|---|---|
+| `terminal/challenge` | — | `{nonce, expiresInSeconds}` | `-32008`, `-32015` |
+| `terminal/unlock` | `{nonce, mac}` ya da `{grant}` | `{grant, idleSeconds}` | `-32008`, `-32015` |
+| `terminal/open` | `cwd`, `cols`, `rows` | `{terminalId, shell, cwd, cols, rows}`; bağlı olarak açılır | `-32001`, `-32008`, `-32014`, `-32015`, `-32017` |
+| `terminal/list` | — | `{terminals: [{terminalId, cwd, createdAt, state, exitCode, start, end}]}` | `-32008`, `-32015` |
+| `terminal/attach` | `terminalId`, `fromOffset?` | `{start, end, cols, rows}`, ardından çıktı | `-32008`, `-32015`, `-32016` |
+| `terminal/detach` | `terminalId` | `{}` | `-32015`, `-32016` |
+| `terminal/input` | `terminalId`, `data` (≤ 64 KB UTF-8) | `{}` | `-32008`, `-32015`, `-32016`, `-32017` |
+| `terminal/resize` | `terminalId`, `cols` 20–500, `rows` 5–200 | `{}` | `-32015`, `-32016` |
+| `terminal/ack` | `terminalId`, `offset` (bildirim) | — | |
+| `terminal/close` | `terminalId` | `{}` | `-32015`, `-32016` |
+
+Sunucudan gelen bildirimler (yalnızca ilgili bağlantıya; `seq` ve geçmiş yoktur):
+
+- `terminal/output` `{terminalId, offset, end, data, gap}`: `offset`/`end` sekme açılışından
+  beri UTF-8 bayt sayısıdır. Onaylanmamış en çok 256 KB gönderilir; istemci her 64 KB'de
+  ve boşta `terminal/ack` yollar. Halka tampondan düşen çıktı varsa `gap` kayıp bayttır.
+  Yavaş istemci bu yüzden onayları geciktirmez ve `1013` ile kesilmez.
+- `terminal/exited` `{terminalId, exitCode, reason}`: `exited`, `client`, `unused`,
+  `switched_off`, `token_rotated`.
+- `terminal/locked` `{reason}`: `idle`, `switched_off`, `token_rotated`.
+
+Tuşlar sıradan girdidir (Ctrl+C `\u0003`, Tab `\t`, oklar `\u001b[A`…`D`).
+
+### 12.3 Kapanış
+
+| Olay | Terminaller | Grant'lar | Yüklemeler |
+|---|---|---|---|
+| bağlantı koptu | çalışmaya devam eder, ayrılır | boşta süresi işler | o bağlantınınkiler silinir |
+| `terminal` kapatıldı | 2 sn içinde hepsi sonlanır | hepsi düşer | |
+| `files_write` kapatıldı | | | hepsi silinir |
+| token yenilendi | bağlantılar kesilmeden önce hepsi sonlanır | hepsi düşer, anahtar silinir | hepsi silinir |
+| köprü kapandı | oturumlardan önce hepsi sonlanır | | silinir |
+
+60 dakika kimsenin bağlı olmadığı sekme kapatılır.
+
+## 13. Dürüst sınırlar
+
+- **Terminal klasör sınırı tanımaz.** İzinli klasörler yalnızca başlangıç yerini belirler;
+  buradaki komutlar bilgisayarda sizin yapabildiğiniz her şeyi yapabilir: her dosyayı
+  okur, siler, program kurar. Gizli dosya kuralları terminalde geçerli değildir.
+  Bilgisayar kilitliyken de çalışır.
+- **Köprü parmak izini doğrulamaz.** Parmak izini ya da PIN'i telefon denetler; köprü
+  yalnızca telefonun terminal anahtarını bildiğini ve son girdiden beri kendi saatine göre
+  geçen süreyi görür. Değiştirilmiş bir uygulama anahtarı düz bellekte tutabilir;
+  sensöre kimin dokunduğu ya da telefonun hâlâ sahibinde olduğu bilinemez.
+- Zamanlanmış görev, servis, WMI ya da Explorer üzerinden başlatılan programlar terminalin
+  süreç ağacında değildir; sekme kapanınca yaşamaya devam edebilirler.
+- Anahtarlar telefon protokolünü durdurur, bilgisayarda zaten çalışan kodu değil: bu
+  Windows kullanıcısıyla çalışan her program (onaylanmış bir agent komutu, terminalin
+  kendisi) `switches.json`'u değiştirebilir.
+- Dosya yazma açıkken bir projedeki dosyaları değiştirmek, orada kod çalıştırmaya yakındır
+  (`package.json`, `.vscode/tasks.json`, agent hook'ları).
+- Windows PowerShell geçmiş dosyası (PSReadLine) terminalde yazılan komutları her zamanki
+  gibi kaydeder.
+- Denetim kaydı (`python -m kumanda_bridge audit`) son 10.000 satırı tutar.

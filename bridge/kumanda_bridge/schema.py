@@ -32,6 +32,36 @@ M_GIT_STATUS = "git/status"
 M_GIT_LOG = "git/log"
 M_GIT_DIFF = "git/diff"
 M_SET_APPROVAL_MODE = "session/set_approval_mode"
+# Files (SCHEMA.md §11)
+M_FILES_LIST = "files/list"
+M_FILES_STAT = "files/stat"
+M_FILES_READ = "files/read"
+M_FILES_SEARCH = "files/search"
+M_FILES_DOWNLOAD = "files/download"
+M_FILES_WRITE = "files/write"
+M_FILES_CREATE_FOLDER = "files/create_folder"
+M_FILES_UPLOAD_BEGIN = "files/upload_begin"
+M_FILES_UPLOAD_CHUNK = "files/upload_chunk"
+M_FILES_UPLOAD_COMMIT = "files/upload_commit"
+M_FILES_UPLOAD_ABORT = "files/upload_abort"
+M_FILES_DELETE = "files/delete"
+# Terminal (SCHEMA.md §12)
+M_TERMINAL_CHALLENGE = "terminal/challenge"
+M_TERMINAL_UNLOCK = "terminal/unlock"
+M_TERMINAL_OPEN = "terminal/open"
+M_TERMINAL_LIST = "terminal/list"
+M_TERMINAL_ATTACH = "terminal/attach"
+M_TERMINAL_DETACH = "terminal/detach"
+M_TERMINAL_INPUT = "terminal/input"
+M_TERMINAL_RESIZE = "terminal/resize"
+M_TERMINAL_ACK = "terminal/ack"  # client notification
+M_TERMINAL_CLOSE = "terminal/close"
+
+# ------------------------------------------------------- server notifications
+N_FEATURES_CHANGED = "features/changed"
+N_TERMINAL_OUTPUT = "terminal/output"
+N_TERMINAL_EXITED = "terminal/exited"
+N_TERMINAL_LOCKED = "terminal/locked"
 
 # ------------------------------------------------------- sessionUpdate: ACP core
 USER_MESSAGE_CHUNK = "user_message_chunk"
@@ -106,6 +136,16 @@ AGENT_START_FAILED = -32004
 IDE_NOT_AVAILABLE = -32005
 NOT_A_REPOSITORY = -32006
 GIT_FAILED = -32007
+FEATURE_DISABLED = -32008
+FILE_NOT_FOUND = -32009
+FILE_CHANGED = -32010
+FILE_BLOCKED = -32011
+TOO_LARGE = -32012
+NOT_TEXT = -32013
+FILE_FAILED = -32014
+TERMINAL_LOCKED = -32015
+TERMINAL_NOT_FOUND = -32016
+TERMINAL_FAILED = -32017
 
 MAX_TEXT_CHARS = 20_000
 
