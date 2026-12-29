@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -325,3 +326,47 @@ def test_no_content_in_audit_or_log(harness, caplog):
         assert secret not in dump
     actions = {r["action"] for r in harness.audit()}
     assert {"terminal/unlock", "terminal/open", "terminal/close", "terminal/exit", "files/write"} <= actions
+
+
+def test_real_changes_over_the_socket(tmp_path, monkeypatch):
+    """Nothing faked but the Recycle Bin: what the phone sends is what lands on the disk."""
+    recycled = []
+    monkeypatch.setattr(files.winfs, "recycle", lambda path, size: recycled.append(path))
+    harness = Harness(tmp_path, monkeypatch, fake_writer=False)
+    harness.switch(write=True)
+    folder, note, blob = harness.root / "yeni", harness.root / "yeni" / "not.txt", harness.root / "yeni" / "a.bin"
+    with harness.client() as client, connected(client) as phone:
+        phone.ok("files/create_folder", path=str(folder))
+        made = phone.ok("files/write", path=str(note), text="bir\nçiçek\n", encoding="utf-8", eol="crlf",
+                        baseVersion=None)
+        assert note.read_bytes() == "bir\r\nçiçek\r\n".encode()
+
+        opened = phone.ok("files/read", path=str(note))
+        assert (opened["text"], opened["eol"], opened["version"]) == ("bir\nçiçek\n", "crlf", made["version"])
+        note.write_bytes(b"bilgisayarda\r\n")  # changed on the PC meanwhile
+        refused = phone.error("files/write", path=str(note), text="x", encoding="utf-8", eol="crlf",
+                              baseVersion=opened["version"])
+        assert (refused["code"], refused["data"]["reason"]) == (s.FILE_CHANGED, "changed")
+        assert note.read_bytes() == b"bilgisayarda\r\n"
+
+        data = bytes(range(256)) * 1100  # two chunks
+        upload = phone.ok("files/upload_begin", path=str(blob), size=len(data), baseVersion=None)
+        for start in range(0, len(data), upload["chunkBytes"]):
+            part = data[start : start + upload["chunkBytes"]]
+            phone.ok("files/upload_chunk", uploadId=upload["uploadId"], offset=start,
+                     data=base64.b64encode(part).decode())
+        assert not blob.exists()
+        phone.ok("files/upload_commit", uploadId=upload["uploadId"], sha256=hashlib.sha256(data).hexdigest())
+        assert blob.read_bytes() == data
+
+        secret = phone.error("files/write", path=str(harness.root / ".env"), text="x", encoding="utf-8", eol="lf",
+                             baseVersion=None)
+        outside = phone.error("files/write", path=str(harness.root / ".." / "disari.txt"), text="x",
+                              encoding="utf-8", eol="lf", baseVersion=None)
+        assert (secret["code"], outside["code"]) == (s.FILE_BLOCKED, s.PATH_NOT_ALLOWED)
+        assert not (harness.root / ".env").exists() and not (tmp_path / "disari.txt").exists()
+
+        stat = phone.ok("files/stat", path=str(blob))
+        phone.ok("files/delete", path=str(blob), version=stat["version"])
+        assert recycled == [str(blob)]
+    assert sorted(p.name for p in folder.iterdir()) == ["a.bin", "not.txt"]  # no temporary files left

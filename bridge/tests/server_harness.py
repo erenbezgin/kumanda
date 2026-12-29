@@ -83,15 +83,16 @@ class FakeWriter:
 
 
 class Harness:
-    def __init__(self, tmp_path, monkeypatch, *, elevated=False, fake_pty=True):
+    def __init__(self, tmp_path, monkeypatch, *, elevated=False, fake_pty=True, fake_writer=True):
         self.root = tmp_path / "projects"
         self.root.mkdir()
         self.data = tmp_path / ".data"
         self.data.mkdir()
         self.writer = FakeWriter()
-        for name in ("write_text", "create_folder", "delete"):
-            monkeypatch.setattr(files, name, getattr(self.writer, name), raising=False)
-        monkeypatch.setattr(files, "Uploads", FakeUploads, raising=False)
+        if fake_writer:
+            for name in ("write_text", "create_folder", "delete"):
+                monkeypatch.setattr(files, name, getattr(self.writer, name))
+            monkeypatch.setattr(files, "Uploads", FakeUploads)
         self.ptys: list[FakePty] = []
         self.trees: list[FakeTree] = []
         config = Config(allowed_roots=(str(self.root),), data_dir=self.data)
