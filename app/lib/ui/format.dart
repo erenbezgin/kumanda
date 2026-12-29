@@ -159,6 +159,7 @@ String errorText(Object error) => switch (error) {
     'disk_full' => S.errorDiskFull,
     'encoding' => S.errorFileEncoding,
     'no_recycle_bin' => S.errorNoRecycleBin,
+    'not_in_bin' => S.errorNotInBin,
     'bad_offset' => S.errorBadOffset,
     'bad_hash' => S.errorBadHash,
     'busy' => S.errorFileBusy,

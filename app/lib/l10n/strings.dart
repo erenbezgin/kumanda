@@ -392,6 +392,7 @@ abstract final class S {
     'session_closed' => 'oturum kapandı',
     'bridge_restart' => 'köprü yeniden başladı',
     'aborted' => 'iptal edildi',
+    'rule:bridge_files' => 'köprü ayarı yalnız bilgisayardan değiştirilir',
     _ => decidedBy,
   };
   static String moreLines(int count) => '… $count satır daha';
@@ -660,7 +661,9 @@ abstract final class S {
   static const errorDiskFull = 'Bilgisayarda yeterli disk alanı yok.';
   static const errorFileEncoding = 'Metin seçili karakter kodlamasıyla kaydedilemiyor.';
   static const errorNoRecycleBin =
-      'Bu sürücüde Geri Dönüşüm Kutusu kullanılamıyor; kalıcı silinmemesi için işlem durduruldu.';
+      'Geri Dönüşüm Kutusu bunu alamıyor (kutu kapalı, öğe büyük veya yolu çok uzun); kalıcı silinmemesi için işlem durduruldu.';
+  static const errorNotInBin =
+      'Öğe silindi ama Geri Dönüşüm Kutusu\'nda bulunamadı; kalıcı silinmiş olabilir.';
   static const errorBadOffset = 'Aktarım sırası uyuşmadı.';
   static const errorBadHash = 'Yüklenen dosyanın doğrulama özeti (SHA-256) uyuşmadı.';
   static const errorFileBusy = 'Köprü meşgul; biraz sonra tekrar deneyin.';
