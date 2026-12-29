@@ -5,6 +5,14 @@
 /// under the same names.
 library;
 
+import '../protocol/connection_diagnosis.dart'
+    show
+        CertainFinding,
+        ConnectionDiagnosis,
+        DiagnosisCause,
+        DiagnosisStepId,
+        PossibleCause,
+        StepState;
 import '../protocol/models.dart' show AgentAvailability;
 
 abstract final class S {
@@ -31,7 +39,150 @@ abstract final class S {
       "Köprü bu Tailscale hesabına izin vermedi. Telefonda bilgisayardakiyle aynı hesapla giriş yapın "
       "ya da hesabı config.toml'daki [tailscale] allowed_logins listesine ekleyin.";
   static const repair = 'Yeniden eşleştir';
+  static const whyButton = 'Neden?';
   static String technicalDetail(String detail) => 'Ayrıntı: $detail';
+
+  // ------------------------------------------------ connection diagnosis
+  static const diagTitle = 'Bağlantı tanısı';
+  static const diagConnectedTitle = 'Köprüye bağlı';
+  static const diagConnectedBody = 'Bağlantı zincirindeki tüm adımlar çalışıyor.';
+  static const diagConnectingNote = 'Bağlantı tekrar deneniyor…';
+  static const diagIdleTitle = 'Eşleşmiş köprü yok';
+  static const diagIdleBody = 'Önce bir köprü ile eşleştirin.';
+  static const diagChainTitle = 'Bağlantı zinciri';
+  static const diagStepOk = 'tamam';
+  static const diagStepProblem = 'sorun';
+  static const diagStepUnknown = 'bilinmiyor';
+  static const diagCertainLabel = 'Kesin olan:';
+  static const diagPossibleLabel = 'Olası nedenler (sırayla):';
+  static const diagWhatToDoLabel = 'Ne yapmalı?';
+  static const diagTechnicalTitle = 'Teknik ayrıntı';
+  static const diagNoTechnicalDetail = 'Kaydedilmiş teknik hata ayrıntısı yok.';
+  static String diagAttempt(int attempt) => 'Deneme: $attempt';
+
+  static String diagStepName(DiagnosisStepId id) => switch (id) {
+    DiagnosisStepId.phoneInternet => 'Telefonun interneti',
+    DiagnosisStepId.phoneTailscale => 'Telefonda Tailscale',
+    DiagnosisStepId.computer => 'Bilgisayar',
+    DiagnosisStepId.bridge => 'Köprü',
+    DiagnosisStepId.accountAndToken => 'Hesap ve token',
+  };
+
+  static String diagStepState(StepState state) => switch (state) {
+    StepState.ok => diagStepOk,
+    StepState.problem => diagStepProblem,
+    StepState.unknown => diagStepUnknown,
+  };
+
+  static String diagCauseTitle(DiagnosisCause cause) => switch (cause) {
+    DiagnosisCause.connected => diagConnectedTitle,
+    DiagnosisCause.noNetwork => 'Telefonda ağ bağlantısı yok',
+    DiagnosisCause.tailscaleOffOnPhone => 'Telefonda Tailscale kapalı olabilir',
+    DiagnosisCause.pcUnreachable => 'Bilgisayara ulaşılamadı',
+    DiagnosisCause.bridgeNotRunning => 'Köprü çalışmıyor',
+    DiagnosisCause.accountRefused => 'Bu Tailscale hesabına izin verilmedi',
+    DiagnosisCause.tokenChanged => "Token değişmiş ya da kabul edilmedi",
+    DiagnosisCause.certificateUntrusted => 'Güvenlik sertifikası doğrulanamadı',
+    DiagnosisCause.handshakeTimeout => 'Köprü el sıkışmaya zamanında yanıt vermedi',
+    DiagnosisCause.unknown => 'Bağlantı hatasının nedeni kesinleşmedi',
+  };
+
+  static String diagCertainFinding(CertainFinding finding, ConnectionDiagnosis diagnosis) {
+    final httpStatus = diagnosis.primaryFailure?.httpStatus;
+    return switch (finding) {
+      CertainFinding.connected => 'Köprüye başarıyla bağlanıldı.',
+      CertainFinding.networkUnavailable =>
+        'Telefonun işletim sistemi kullanılabilir ağ olmadığını bildirdi.',
+      CertainFinding.tailscaleNameNotResolved =>
+        'Bilgisayarın .ts.net adı çözülemedi (DNS yanıtı alınamadı).',
+      CertainFinding.hostNameNotResolved => 'Köprü adresi çözülemedi (DNS yanıtı alınamadı).',
+      CertainFinding.connectTimedOut =>
+        'Bağlantı isteği zaman aşımına uğradı; bilgisayardan yanıt gelmedi.',
+      CertainFinding.nameResolvedConnectFailed => 'Adres çözüldü ancak TCP bağlantısı kurulamadı.',
+      CertainFinding.noRouteToPc => 'Bilgisayara giden bir ağ yolu bulunamadı.',
+      CertainFinding.tailscaleServeBadGateway =>
+        'Bilgisayardaki ağ geçidi (tailscale serve) yanıt verdi ama köprüye ulaşamadı'
+            '${httpStatus == null ? '.' : ' (HTTP $httpStatus).'}',
+      CertainFinding.connectionRefused => 'Bağlantı aktif olarak reddedildi (connection refused).',
+      CertainFinding.tailscaleAccountRejected => 'El sıkışma HTTP 403 ile reddedildi.',
+      CertainFinding.tokenRejected => "Köprü bu token'ı kabul etmedi.",
+      CertainFinding.certificateVerificationFailed =>
+        'TLS/HTTPS sertifika doğrulaması başarısız oldu; uygulama güvenilmeyen sertifikayı kabul etmez.',
+      CertainFinding.handshakeTimedOut =>
+        'WebSocket bağlantısı açıldı ancak initialize el sıkışması zamanında tamamlanmadı.',
+      CertainFinding.connectionClosed =>
+        'Bağlantı el sıkışma tamamlanmadan ya da beklenmedik şekilde kapandı.',
+      CertainFinding.localFallbackAlsoFailed =>
+        'Yedek yerel adres de bağlantıyı reddetti; köprü yerel adreste de dinlemiyor olabilir.',
+      CertainFinding.noFailureRecorded => 'Henüz ayrıntılı bir hata kaydı yok.',
+    };
+  }
+
+  static String diagPossibleCause(PossibleCause cause) => switch (cause) {
+    PossibleCause.phoneNoNetwork =>
+      'Telefonun interneti kapalı olabilir (uçak modu, Wi-Fi veya mobil veri yok).',
+    PossibleCause.phoneTailscaleOff => 'Telefonda Tailscale kapalı ya da bağlantısı kopmuş olabilir.',
+    PossibleCause.phoneTailscaleStalled => 'Telefondaki Tailscale bağlantısı takılmış olabilir.',
+    PossibleCause.networkBlocksTailscale =>
+      'Bulunduğunuz ağ Tailscale trafiğini engelliyor olabilir (ör. kısıtlı Wi-Fi, okul/şirket ağı veya DNS engeli).',
+    PossibleCause.pcOffOrAsleep => 'Bilgisayar kapalı ya da uyku modunda olabilir.',
+    PossibleCause.pcTailscaleOff => 'Bilgisayarda Tailscale kapalı ya da oturumu kapanmış olabilir.',
+    PossibleCause.bridgeNotRunning => 'Bilgisayarda kumanda köprüsü çalışmıyor olabilir.',
+    PossibleCause.usbReverseMissing =>
+      'USB ile bağlıysanız "adb reverse tcp:8765 tcp:8765" yönlendirmesi kapanmış olabilir.',
+    PossibleCause.firewallOrDifferentNetwork =>
+      'Telefon ve bilgisayar farklı ağlarda olabilir ya da güvenlik duvarı bağlantıyı engelliyor olabilir.',
+    PossibleCause.wrongAddressOrDns => 'Eşleştirmedeki adres yanlış yazılmış olabilir.',
+    PossibleCause.certificateOrClock =>
+      'Telefonun tarih/saati yanlış olabilir ya da bilgisayarın HTTPS sertifikası geçersiz/süresi dolmuş olabilir.',
+    PossibleCause.captivePortalOrProxy =>
+      'Ağdaki bir oturum açma sayfası (captive portal) veya aracı sunucu HTTPS bağlantısını kesiyor olabilir.',
+    PossibleCause.accountNotAllowed =>
+      "Telefonda farklı bir Tailscale hesabı açık olabilir ya da hesap config.toml içindeki allowed_logins listesinde değildir.",
+    PossibleCause.tokenChanged => "Köprünün token'ı yenilenmiş veya sıfırlanmış olabilir.",
+    PossibleCause.bridgeSlowOrRestarting => 'Köprü meşgul, donmuş ya da yeniden başlıyor olabilir.',
+    PossibleCause.connectionDropped => 'Bağlantı ağ değişimi veya anlık kesinti nedeniyle düşmüş olabilir.',
+  };
+
+  static String diagWhatToDo(ConnectionDiagnosis diagnosis) {
+    final isTailscale = diagnosis.primaryFailure?.address.isTailscale ?? false;
+    final isLoopback = diagnosis.primaryFailure?.isLoopback ?? false;
+    return switch (diagnosis.cause) {
+      DiagnosisCause.connected => diagConnectedBody,
+      DiagnosisCause.noNetwork =>
+        'Wi-Fi veya mobil veriyi açıp uçak modunun kapalı olduğundan emin olun, ardından Tekrar dene düğmesine dokunun.',
+      DiagnosisCause.tailscaleOffOnPhone =>
+        'Telefonda Tailscale uygulamasını açıp bağlı olduğunu kontrol edin. '
+            'İnternetiniz yoksa önce internet bağlantısını açın; kısıtlı bir ağdaysanız mobil veriyle deneyin.',
+      DiagnosisCause.pcUnreachable =>
+        isTailscale
+            ? "Bilgisayarın açık ve uyanık olduğundan, bilgisayarda Tailscale'in bağlı olduğundan emin olun. "
+                  "Hâlâ olmuyorsa bulunduğunuz ağ Tailscale'i engelliyor olabilir; mobil veriyle tekrar deneyin."
+            : 'Bilgisayarın açık olduğundan ve telefonla aynı ağda bulunduğundan emin olun. '
+                  'Güvenlik duvarının köprü portuna izin verdiğini kontrol edin.',
+      DiagnosisCause.bridgeNotRunning =>
+        isLoopback
+            ? 'Bilgisayarda kumanda köprüsünü başlatın. USB ile bağlıysanız bilgisayarda '
+                  '"adb reverse tcp:8765 tcp:8765" komutunu tekrar çalıştırın.'
+            : isTailscale
+            ? 'Bilgisayarda kumanda köprüsünü Tailscale ile (--tailscale) başlatın ya da çalışıp çalışmadığını kontrol edin.'
+            : 'Bilgisayarda kumanda köprüsünün çalıştığından emin olun.',
+      DiagnosisCause.accountRefused =>
+        'Telefonda bilgisayardakiyle aynı Tailscale hesabıyla giriş yapın ya da bu hesabı '
+            'bilgisayardaki config.toml dosyasının [tailscale] allowed_logins listesine ekleyin.',
+      DiagnosisCause.tokenChanged =>
+        'Bilgisayarda köprünün QR kodunu (--qr) açıp "Yeniden eşleştir" ile telefonu tekrar eşleştirin.',
+      DiagnosisCause.certificateUntrusted =>
+        'Telefonun tarih ve saatinin doğru olduğunu kontrol edin. Bilgisayarda "tailscale serve" HTTPS '
+            "sertifikasının hazır olduğundan emin olun. Kısıtlı bir Wi-Fi'daysanız oturum açma sayfasını tamamlayın "
+            'ya da mobil veriyle deneyin.',
+      DiagnosisCause.handshakeTimeout =>
+        'Birkaç saniye bekleyip Tekrar dene düğmesine dokunun. Sorun sürerse bilgisayarda köprüyü yeniden başlatın.',
+      DiagnosisCause.unknown =>
+        'Tekrar dene düğmesine dokunun. Sorun sürerse aşağıdaki teknik ayrıntıyı kontrol edin ve '
+            'bilgisayarda köprü ile Tailscale durumuna bakın.',
+    };
+  }
 
   // ----------------------------------------------------------- pairing
   static const pairingTitle = 'Köprüye bağlan';
