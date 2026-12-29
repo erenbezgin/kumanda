@@ -343,8 +343,8 @@ class SessionManager:
         record = self.store.get_session(session_id)
         if record is None:
             return None
-        return rules.evaluate(tool_call, extra, agent=record["agent"], mode=mode.mode, cwd=record["cwd"],
-                              rules=self.rules)
+        return rules.refused(tool_call, record["cwd"], self.rules) or rules.evaluate(
+            tool_call, extra, agent=record["agent"], mode=mode.mode, cwd=record["cwd"], rules=self.rules)
 
     def allowed_modes(self, agent: str) -> list[str]:
         return rules.modes_for(agent, self.config.max_approval_mode)

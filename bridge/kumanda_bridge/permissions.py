@@ -94,7 +94,7 @@ class PermissionBroker:
             "expiresAt": expires_at,
             **(extra or {}),
         }
-        if verdict is not None and not verdict.auto and verdict.rule != ASK_MODE:
+        if verdict is not None and not verdict.auto and not verdict.deny and verdict.rule != ASK_MODE:
             params["autoApproval"] = {"rule": verdict.rule, "reason": verdict.reason}
         self.store.create_permission(
             permission_id, session_id, tool_call.get("toolCallId"), params, _iso(now), expires_at
@@ -110,8 +110,9 @@ class PermissionBroker:
                 "expiresAt": expires_at,
             },
         )
-        if verdict is not None and verdict.auto:
-            decision = Decision(s.OPTION_ALLOW, verdict.decided_by, reason=verdict.reason)
+        if verdict is not None and (verdict.auto or verdict.deny):
+            option = s.OPTION_DENY if verdict.deny else s.OPTION_ALLOW
+            decision = Decision(option, verdict.decided_by, reason=verdict.reason)
             self.resolve(permission_id, decision)
             self._waiters.pop(permission_id, None)
             return decision

@@ -93,6 +93,7 @@ REASONS = {
 class Verdict:
     auto: bool
     rule: str
+    deny: bool = False  # refused by the bridge itself; the phone is not asked
 
     @property
     def reason(self) -> str:
@@ -100,7 +101,7 @@ class Verdict:
 
     @property
     def decided_by(self) -> str:
-        return f"auto:{self.rule}"
+        return f"{'rule' if self.deny else 'auto'}:{self.rule}"
 
 
 def base_protected_paths() -> tuple[str, ...]:
@@ -360,6 +361,13 @@ COMMAND_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         (NEVER_BRIDGE_FILES, r"\bkumanda(?:\.exe)?\b.*--bridge\b.*\b(?:switch|rotate-token|check\b[^|;&\n]*\b(?:set|remove))\b"),
     )
 )
+# The bridge or its app named together with anything that changes switches, keys or checks,
+# in either order; and any way of starting the desktop app (it can switch features on).
+_BRIDGE_NAME = re.compile(r"\bkumanda_bridge\b|\bkumanda_desktop\b|\bkumanda\.exe\b")
+_BRIDGE_SETTING = re.compile(r"\bswitch\w*|\bturn_on\b|terminal\.key|\bchecks\b|\bcheck\b[^|;&]*\b(?:set|remove)\b"
+                             r"|\brotate\w*")
+_START_DESKTOP = re.compile(r"(?:-m\s*|\bimport\s+|\bfrom\s+|run_module\W+)kumanda_desktop\b"
+                            r"|\bkumanda_desktop[\\/.](?:__main__|app|entrypoint)\b|\brun_kumanda\b|\bkumanda\.exe\b")
 _DOWNLOAD = re.compile(r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin"
                        r"|certutil)\b|downloadstring|downloadfile|downloaddata|net\.webclient|\bhttps?://")
 _EXECUTE = re.compile(r"\b(?:iex|invoke-expression)\b|\|\s*(?:sh|bash|zsh|dash|python\S*|py|node|cmd|powershell|pwsh"
@@ -380,6 +388,8 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
     for rule, pattern in COMMAND_RULES:
         if pattern.search(text):
             return rule
+    if _START_DESKTOP.search(text) or (_BRIDGE_NAME.search(text) and _BRIDGE_SETTING.search(text)):
+        return NEVER_BRIDGE_FILES
     if _ALWAYS_DOWNLOAD_EXEC.search(text) or (_DOWNLOAD.search(text) and _EXECUTE.search(text)):
         return NEVER_DOWNLOAD_EXEC
     if _ENV_PATH.search(text):
@@ -437,6 +447,24 @@ def _command_rule(command: str, cwd: str, rules: RuleSet) -> str | None:
 
 
 # --------------------------------------------------------------- verdict
+
+# The PC-only settings and keys in data_dir: a phone must not be able to approve a change.
+_SETTINGS_FILES = frozenset({"switches.json", "checks.json", "token", "terminal.key"})
+
+
+def refused(tool_call: Mapping[str, Any], cwd: str, rules: RuleSet = RuleSet()) -> Verdict | None:
+    """A verdict when the bridge must say no by itself (any mode), else None."""
+    if tool_call.get("kind") in ("read", "search"):
+        return None
+    folders = {*base_protected_paths(), *rules.protected_paths}
+    for raw in tool_paths(tool_call):
+        resolved = resolve_target(raw, cwd)
+        if resolved is None:
+            continue
+        folder, name = os.path.split(resolved)
+        if _windows_name(name) in _SETTINGS_FILES and folder in folders:
+            return Verdict(False, NEVER_BRIDGE_FILES, deny=True)
+    return None
 
 
 def never_rule(tool_call: Mapping[str, Any], extra: Mapping[str, Any] | None, cwd: str, rules: RuleSet) -> str | None:
