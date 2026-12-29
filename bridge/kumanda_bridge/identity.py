@@ -21,6 +21,8 @@ from .peer import PeerCheck
 log = logging.getLogger(__name__)
 
 LOGIN_HEADER = b"tailscale-user-login"
+# Set on ASGI scope by TailscaleIdentityMiddleware so handlers can refuse Tailscale-proxied calls.
+VIA_TAILSCALE_SCOPE_KEY = "kumanda.via_tailscale"
 
 
 def _normalize_logins(logins: Iterable[str]) -> frozenset[str]:
@@ -112,6 +114,7 @@ class TailscaleIdentityMiddleware:
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] in ("http", "websocket") and self.guard.applies(scope):
+            scope = {**scope, VIA_TAILSCALE_SCOPE_KEY: True}
             # The TCP table lookup is a system call; keep it off the event loop.
             login, reason = await asyncio.to_thread(self.guard.verify, scope)
             if reason:

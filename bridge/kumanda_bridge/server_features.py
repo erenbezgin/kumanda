@@ -21,6 +21,7 @@ from . import schema as s
 from . import switches
 from .filepolicy import FileContext
 from .hub import Connection
+from .presence import Presence
 from .server_common import Audit
 from .termauth import TerminalAuth, TerminalDisabled, check_transport
 from .terminal import TerminalManager, is_elevated
@@ -45,6 +46,7 @@ class Features:
         self.ctx = FileContext.from_config(config)
         self.elevated = is_elevated() if bridge.elevated is None else bridge.elevated
         self.audit = Audit(bridge.store)
+        self.presence = Presence(self._broadcast_presence, **bridge.presence_options)
         self.connections: dict[str, Connection] = {}
         self.searches: dict[str, threading.Event] = {}  # the running search per connection
         self.uploading: dict[str, dict[str, str]] = {}  # connection -> uploadId -> target path
@@ -129,8 +131,9 @@ class Features:
         self.terminals.connect(conn.id, peer_host)
 
     async def disconnect(self, conn_id: str) -> None:
-        """Terminals only detach; this connection's search and uploads end."""
+        """Terminals only detach; this connection's presence, search and uploads end."""
         self.connections.pop(conn_id, None)
+        self.presence.drop_connection(conn_id)
         self.terminals.drop_connection(conn_id)
         search = self.searches.pop(conn_id, None)
         if search is not None:
@@ -139,6 +142,9 @@ class Features:
             self.uploading.pop(conn_id, None)
             if self._uploads is not None:
                 await asyncio.to_thread(self._uploads.drop_connection, conn_id)
+
+    def _broadcast_presence(self, at_pc: bool) -> None:
+        self.bridge.hub.broadcast(s.notification(s.N_PRESENCE_CHANGED, {"atPc": at_pc}))
 
     def _send_terminal(self, conn_id: Hashable, method: str, params: dict[str, Any]) -> None:
         connection = str(conn_id)
@@ -205,6 +211,7 @@ class Features:
             with suppress(asyncio.CancelledError):
                 await task
         self._tasks = []
+        self.presence.stop()
         for search in self.searches.values():
             search.set()
         try:

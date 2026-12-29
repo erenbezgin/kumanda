@@ -24,9 +24,10 @@ from .config import Config, PathNotAllowed, list_folders
 from .errors import AgentStartError, InvalidSessionOption, SessionBusy, SessionClosed, SessionNotFound
 from . import gitview
 from .hub import Connection, Hub
-from .identity import TailscaleGuard, TailscaleIdentityMiddleware
+from .identity import LOGIN_HEADER, VIA_TAILSCALE_SCOPE_KEY, TailscaleGuard, TailscaleIdentityMiddleware
 from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
+from .presence import is_loopback_peer
 from .security import read_token, verify_token
 from .server_features import Features
 from .sessions import CLOSED_BRIDGE_SHUTDOWN, CLOSED_BY_CLIENT, SessionManager
@@ -69,6 +70,10 @@ class Bridge:
     elevated: bool | None = None
     # Extra TerminalManager arguments; tests put a fake PTY here.
     terminal_options: dict[str, Any] = field(default_factory=dict)
+    # Extra Presence arguments; tests inject a clock or ttl here.
+    presence_options: dict[str, Any] = field(default_factory=dict)
+    # Set by create_app when a TailscaleGuard is attached.
+    tailscale_port: int | None = field(default=None, init=False)
     # Switches, uploads and terminals; set by create_app.
     features: Features | None = field(default=None, init=False)
 
@@ -138,6 +143,25 @@ def _is_int(value: object, *, minimum: int, maximum: int | None = None) -> bool:
     return value >= minimum and (maximum is None or value <= maximum)
 
 
+def _is_via_tailscale(websocket: Any, tailscale_port: int | None) -> bool:
+    """True if this connection came through the Tailscale listener or proxy headers (fail closed)."""
+    scope = getattr(websocket, "scope", None)
+    if not isinstance(scope, dict):
+        return True
+    if scope.get(VIA_TAILSCALE_SCOPE_KEY):
+        return True
+    if tailscale_port is not None:
+        server = scope.get("server")
+        if not server or len(server) < 2 or isinstance(server[1], bool) or not isinstance(server[1], int):
+            return True
+        if server[1] == tailscale_port:
+            return True
+    for key, _value in scope.get("headers") or ():
+        if key.lower() in (LOGIN_HEADER, b"x-forwarded-for"):
+            return True
+    return False
+
+
 class ClientConnection:
     """Protocol handling for one WebSocket client."""
 
@@ -149,6 +173,8 @@ class ClientConnection:
         # The real TCP peer: uvicorn runs with proxy_headers off (__main__.server_config).
         peer = getattr(websocket, "client", None)
         self.peer_host: str | None = peer.host if peer else None
+        self._via_tailscale = _is_via_tailscale(websocket, bridge.tailscale_port)
+        self._is_island = False
         bridge.ensure_features()
         self._token: str | None = None  # the one this client authenticated with
         self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
@@ -166,6 +192,8 @@ class ClientConnection:
             s.M_GIT_LOG: self._git_log,
             s.M_GIT_DIFF: self._git_diff,
             s.M_SET_APPROVAL_MODE: self._set_approval_mode,
+            s.M_VERIFICATION_RUN: self._verification_run,
+            s.M_PRESENCE_SET: self._presence_set,
             **server_files.handlers(self),
             **server_terminal.handlers(self),
         }
@@ -248,6 +276,7 @@ class ClientConnection:
         missed = store.count_events_after(last_seq)
         pending = manager.broker.pending_requests()
         client_info = params.get("clientInfo")
+        self._is_island = isinstance(client_info, dict) and client_info.get("kind") == "island"
         log.info("client %s connected (%s), replaying %d event(s)", self.conn.id, client_info, len(replay))
         self.conn.send(
             s.result_response(
@@ -264,6 +293,7 @@ class ClientConnection:
                     "permissionTimeoutSeconds": self.bridge.config.permission_timeout_seconds,
                     "maxApprovalMode": self.bridge.config.max_approval_mode,
                     "features": self.bridge.features.state(),
+                    "presence": self.bridge.features.presence.state(),
                 },
             )
         )
@@ -387,6 +417,29 @@ class ClientConnection:
         except InvalidSessionOption as e:
             raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
 
+    async def _verification_run(self, params: dict[str, Any]) -> Any:
+        session_id = _session_id(params)
+        try:
+            outcome = await self.bridge.manager.run_verification(session_id)
+        except SessionNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, f"no open session {session_id}") from e
+        except SessionBusy as e:
+            raise s.RpcError(s.SESSION_BUSY, "a prompt is already running in this session") from e
+        except ValueError as e:
+            raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
+        return outcome.to_json()
+
+    async def _presence_set(self, params: dict[str, Any]) -> Any:
+        if not self._is_island or self._via_tailscale or not is_loopback_peer(self.peer_host):
+            raise s.RpcError(
+                s.INVALID_REQUEST,
+                "presence/set yalnızca bu bilgisayardan doğrudan bağlanan ada istemcisinden kabul edilir",
+            )
+        at_pc = params.get("atPc")
+        if not isinstance(at_pc, bool):
+            raise s.RpcError(s.INVALID_PARAMS, "atPc true ya da false olmalı")
+        return self.bridge.features.presence.set(self.conn.id, at_pc)
+
     async def _session_cancel(self, params: dict[str, Any]) -> Any:
         try:
             return {"cancelled": await self.bridge.manager.cancel(_session_id(params))}
@@ -505,6 +558,7 @@ async def watch_token(bridge: Bridge) -> None:
 
 def create_app(bridge: Bridge, tailscale: TailscaleGuard | None = None) -> FastAPI:
     """The bridge's ASGI app; with ``tailscale``, connections on its port must pass that guard."""
+    bridge.tailscale_port = tailscale.port if tailscale is not None else None
     bridge.ensure_features()
 
     @asynccontextmanager
