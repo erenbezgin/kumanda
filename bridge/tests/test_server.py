@@ -643,6 +643,23 @@ def test_timed_mode_expires(env, monkeypatch):
         assert expired["params"]["update"]["mode"] == "ask"
 
 
+def test_mode_timer_that_fires_early_is_armed_again():
+    """Windows can run the timer a few ms before expiry; the mode must still end later."""
+    import kumanda_bridge.sessions as sessions_mod
+
+    async def run():
+        manager = SessionManager.__new__(SessionManager)
+        soon = sessions_mod.datetime.now(sessions_mod.timezone.utc) + sessions_mod.timedelta(minutes=1)
+        manager._modes = {"sess": sessions_mod.ApprovalMode("all", "30m", soon)}
+        manager._mode_timers = {}
+        manager._on_mode_timer("sess")
+        assert manager._modes["sess"].mode == "all"
+        assert not manager._mode_timers["sess"].cancelled()
+        manager._mode_timers["sess"].cancel()
+
+    asyncio.run(run())
+
+
 # ------------------------------------------------------------ tailscale serve port
 
 TS_URL = "ws://testserver:8766/ws"

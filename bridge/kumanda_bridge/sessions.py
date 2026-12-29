@@ -33,6 +33,7 @@ DURATION_30M = "30m"
 DURATION_SESSION = "session"  # until the session closes
 DURATIONS = (DURATION_TURN, DURATION_30M, DURATION_SESSION)
 TIMED_SECONDS = 30 * 60
+_MODE_TIMER_RETRY = timedelta(milliseconds=20)
 
 
 @dataclass(frozen=True)
@@ -331,14 +332,24 @@ class SessionManager:
         else:
             self._modes[session_id] = mode
         if mode.expires_at is not None:
-            delay = max(0.0, (mode.expires_at - datetime.now(timezone.utc)).total_seconds())
-            self._mode_timers[session_id] = asyncio.get_running_loop().call_later(
-                delay, lambda: self.approval_mode(session_id))
+            self._arm_mode_timer(session_id, mode.expires_at)
         info = mode.to_json()
         self.store.update_session(session_id, approval_mode=mode.mode, approval_duration=info["duration"],
                                   approval_expires_at=info["expiresAt"])
         if mode != previous or reason == "client":
             self.emit(session_id, {"sessionUpdate": s.APPROVAL_MODE, **info, "reason": reason})
+
+    def _arm_mode_timer(self, session_id: str, expires_at: datetime) -> None:
+        delay = max(0.0, (expires_at - datetime.now(timezone.utc)).total_seconds())
+        self._mode_timers[session_id] = asyncio.get_running_loop().call_later(
+            delay, self._on_mode_timer, session_id)
+
+    def _on_mode_timer(self, session_id: str) -> None:
+        # The loop clock can fire a few ms before the wall clock reaches expires_at (seen on
+        # Windows); re-arm then, or clients would never hear that the mode ended.
+        mode = self.approval_mode(session_id)
+        if mode.expires_at is not None:
+            self._arm_mode_timer(session_id, max(mode.expires_at, datetime.now(timezone.utc) + _MODE_TIMER_RETRY))
 
     def _drop_mode(self, session_id: str) -> None:
         timer = self._mode_timers.pop(session_id, None)
