@@ -110,6 +110,18 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     }
   }
 
+  Future<void> _rerunVerification() async {
+    if (!ref.read(bridgeStatusProvider).isConnected) {
+      showError(context, S.errorNotConnected);
+      return;
+    }
+    try {
+      await ref.read(bridgeStoreProvider.notifier).runVerification(_id);
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
   Future<void> _close() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -199,6 +211,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final sessionState = info?.state ?? SessionState.unknown;
     final running = sessionState == SessionState.running;
     final open = info?.isOpen ?? false;
+    final canRerunVerification =
+        open && sessionState == SessionState.idle && (info?.verification.defined ?? false);
     final agentTitle = info == null ? '' : state.agent(info.agent)?.title ?? S.agentName(info.agent);
     final options = info == null ? '' : sessionOptionsText(state, info);
     final lastIde = ref.watch(sessionChoicesProvider.select((c) => c.value?.lastIde));
@@ -233,7 +247,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               itemBuilder: (context, index) {
                 if (index == items.length) return header;
                 final item = items[items.length - 1 - index];
-                return TimelineTile(key: ValueKey(item.seq), item: item);
+                return TimelineTile(
+                  key: ValueKey(item.seq),
+                  item: item,
+                  showNoTest: info != null && !info.verification.defined,
+                );
               },
             ),
           ),
@@ -327,8 +345,19 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               IconButton(tooltip: S.stop, icon: const Icon(Icons.stop_circle_outlined), onPressed: _cancel),
             if (open)
               PopupMenuButton<String>(
-                onSelected: (_) => _close(),
-                itemBuilder: (_) => const [PopupMenuItem(value: 'close', child: Text(S.closeSession))],
+                onSelected: (choice) => switch (choice) {
+                  'verify' => _rerunVerification(),
+                  _ => _close(),
+                },
+                itemBuilder: (_) => [
+                  if (canRerunVerification)
+                    PopupMenuItem(
+                      value: 'verify',
+                      enabled: connected,
+                      child: const Text(S.rerunVerification),
+                    ),
+                  const PopupMenuItem(value: 'close', child: Text(S.closeSession)),
+                ],
               ),
           ],
         ),

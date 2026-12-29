@@ -17,11 +17,18 @@ import 'approval_safety.dart';
 import 'notification_format.dart';
 import 'notification_platform.dart';
 
+typedef TimerFactory = Timer Function(Duration duration, void Function() callback);
+
 class NotificationController {
-  NotificationController(this._ref, {DateTime Function()? now})
-    : _platform = _ref.read(notificationPlatformProvider),
-      _client = _ref.read(bridgeClientProvider),
-      _now = now ?? DateTime.now {
+  NotificationController(
+    this._ref, {
+    DateTime Function()? now,
+    this._presenceDelay = defaultPresenceDelay,
+    TimerFactory? createTimer,
+  }) : _platform = _ref.read(notificationPlatformProvider),
+       _client = _ref.read(bridgeClientProvider),
+       _now = now ?? DateTime.now,
+       _createTimer = createTimer ?? Timer.new {
     // Ensure BridgeStore subscribes to client.events before we process notifications.
     _ref.read(bridgeStoreProvider);
 
@@ -52,18 +59,30 @@ class NotificationController {
     }, fireImmediately: true);
 
     _ref.listen<BridgeStatus>(bridgeStatusProvider, (_, _) => _syncService(), fireImmediately: true);
+
+    _ref.listen<bool>(bridgeStoreProvider.select((s) => s.atPc), (previous, next) {
+      if (previous == true && !next) {
+        _flushPendingNotifications();
+      }
+    });
   }
+
+  static const defaultPresenceDelay = Duration(seconds: 20);
 
   final Ref _ref;
   final NotificationPlatform _platform;
   final BridgeClient _client;
   final DateTime Function() _now;
+  final Duration _presenceDelay;
+  final TimerFactory _createTimer;
 
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final _navigationTargets = StreamController<NotificationTapTarget>.broadcast();
 
   final Set<String> _notifiedPermissions = {};
   final Set<String> _activeApprovalNotifications = {};
+  final Map<String, ({PermissionRequest request, Timer timer})> _pendingApprovals = {};
+  final Map<int, ({String sessionId, String title, String body, Timer timer})> _pendingTurns = {};
 
   bool _inForeground = true;
   String? _activeSessionId;
@@ -99,13 +118,84 @@ class NotificationController {
   }
 
   Future<void> cancelApproval(String permissionId) {
+    _pendingApprovals.remove(permissionId)?.timer.cancel();
     _activeApprovalNotifications.remove(permissionId);
     return _platform.cancelApproval(permissionId);
   }
 
+  void _clearPendingTimers() {
+    for (final entry in _pendingApprovals.values) {
+      entry.timer.cancel();
+    }
+    _pendingApprovals.clear();
+    for (final entry in _pendingTurns.values) {
+      entry.timer.cancel();
+    }
+    _pendingTurns.clear();
+  }
+
   void _clearTracking() {
+    _clearPendingTimers();
     _notifiedPermissions.clear();
     _activeApprovalNotifications.clear();
+  }
+
+  bool get _atPc => _ref.read(bridgeStoreProvider).atPc;
+
+  void _flushPendingNotifications() {
+    if (_disposed || !_notificationsActive) {
+      _clearPendingTimers();
+      return;
+    }
+    final pendingApprovals = _pendingApprovals.values.toList();
+    _pendingApprovals.clear();
+    for (final entry in pendingApprovals) {
+      entry.timer.cancel();
+      _showApprovalIfPending(entry.request);
+    }
+
+    final pendingTurns = _pendingTurns.values.toList();
+    _pendingTurns.clear();
+    for (final entry in pendingTurns) {
+      entry.timer.cancel();
+      if (_settings.turnNotifications && !_isViewingSession(entry.sessionId)) {
+        unawaited(
+          _platform.showTurn(
+            sessionId: entry.sessionId,
+            title: entry.title,
+            body: entry.body,
+            publicText: S.notifLockscreenTurn,
+          ),
+        );
+      }
+    }
+  }
+
+  void _showApprovalIfPending(PermissionRequest request) {
+    if (_disposed || !_notificationsActive) return;
+    if (_notifiedPermissions.contains(request.permissionId)) return;
+    if (_isViewingSession(request.sessionId)) return;
+    final approval = _ref.read(bridgeStoreProvider).approvals[request.permissionId];
+    if (approval == null || approval.sent != null) return;
+
+    _notifiedPermissions.add(request.permissionId);
+    _activeApprovalNotifications.add(request.permissionId);
+    final ctx = _sessionContext(request.sessionId, agentId: request.agentId);
+    final formatted = formatApprovalNotification(request, agentTitle: ctx.agentTitle, cwd: ctx.cwd);
+    final allowQuickApprove = isQuickApproveAllowed(request, cwd: ctx.cwd);
+    unawaited(
+      _platform.showApproval(
+        permissionId: request.permissionId,
+        sessionId: request.sessionId,
+        title: formatted.title,
+        body: formatted.body,
+        approveLabel: S.approve,
+        denyLabel: S.deny,
+        reviewLabel: S.notifReviewInApp,
+        allowQuickApprove: allowQuickApprove,
+        publicText: S.notifLockscreenApproval,
+      ),
+    );
   }
 
   bool get _notificationsActive {
@@ -160,6 +250,7 @@ class NotificationController {
     switch (event) {
       case BridgeConnected():
       case FeaturesChanged():
+      case PresenceChanged():
       case TerminalOutputReceived():
       case TerminalExitedReceived():
       case TerminalLockedReceived():
@@ -167,29 +258,23 @@ class NotificationController {
       case PermissionRequestReceived(:final request):
         if (!_notificationsActive) return;
         if (_notifiedPermissions.contains(request.permissionId)) return;
+        if (_pendingApprovals.containsKey(request.permissionId)) return;
         if (_isViewingSession(request.sessionId)) return;
 
-        _notifiedPermissions.add(request.permissionId);
-        _activeApprovalNotifications.add(request.permissionId);
-        final ctx = _sessionContext(request.sessionId, agentId: request.agentId);
-        final formatted = formatApprovalNotification(request, agentTitle: ctx.agentTitle, cwd: ctx.cwd);
-        final allowQuickApprove = isQuickApproveAllowed(request, cwd: ctx.cwd);
-        unawaited(
-          _platform.showApproval(
-            permissionId: request.permissionId,
-            sessionId: request.sessionId,
-            title: formatted.title,
-            body: formatted.body,
-            approveLabel: S.approve,
-            denyLabel: S.deny,
-            reviewLabel: S.notifReviewInApp,
-            allowQuickApprove: allowQuickApprove,
-            publicText: S.notifLockscreenApproval,
-          ),
-        );
+        if (_atPc) {
+          final permissionId = request.permissionId;
+          final timer = _createTimer(_presenceDelay, () {
+            final entry = _pendingApprovals.remove(permissionId);
+            if (entry != null) _showApprovalIfPending(entry.request);
+          });
+          _pendingApprovals[permissionId] = (request: request, timer: timer);
+          return;
+        }
+        _showApprovalIfPending(request);
       case SessionUpdateReceived(:final notification, :final replayed):
         final update = notification.update;
         if (update is PermissionResolved) {
+          _pendingApprovals.remove(update.permissionId)?.timer.cancel();
           _activeApprovalNotifications.remove(update.permissionId);
           _notifiedPermissions.remove(update.permissionId);
           unawaited(_platform.cancelApproval(update.permissionId));
@@ -201,6 +286,31 @@ class NotificationController {
         if (update is TurnEnded && update.status != TurnStatus.cancelledByUser) {
           final ctx = _sessionContext(notification.sessionId);
           final formatted = formatTurnNotification(update, agentTitle: ctx.agentTitle, cwd: ctx.cwd);
+          if (_atPc) {
+            final seq = notification.seq;
+            _pendingTurns.remove(seq)?.timer.cancel();
+            final timer = _createTimer(_presenceDelay, () {
+              final entry = _pendingTurns.remove(seq);
+              if (entry == null || _disposed || _atPc) return;
+              if (!_notificationsActive || !_settings.turnNotifications) return;
+              if (_isViewingSession(entry.sessionId)) return;
+              unawaited(
+                _platform.showTurn(
+                  sessionId: entry.sessionId,
+                  title: entry.title,
+                  body: entry.body,
+                  publicText: S.notifLockscreenTurn,
+                ),
+              );
+            });
+            _pendingTurns[seq] = (
+              sessionId: notification.sessionId,
+              title: formatted.title,
+              body: formatted.body,
+              timer: timer,
+            );
+            return;
+          }
           unawaited(
             _platform.showTurn(
               sessionId: notification.sessionId,
@@ -220,8 +330,29 @@ class NotificationController {
               publicText: S.notifLockscreenTurn,
             ),
           );
+        } else if (update is VerificationUpdate &&
+            (update.state == VerificationState.failed ||
+                update.state == VerificationState.timeout ||
+                update.state == VerificationState.error)) {
+          final ctx = _sessionContext(notification.sessionId);
+          final formatted = formatVerificationNotification(update, agentTitle: ctx.agentTitle, cwd: ctx.cwd);
+          unawaited(
+            _platform.showTurn(
+              sessionId: notification.sessionId,
+              title: formatted.title,
+              body: formatted.body,
+              publicText: S.notifLockscreenVerification,
+            ),
+          );
         }
       case PendingPermissionsSynced(:final pendingIds):
+        final stalePending = [
+          for (final id in _pendingApprovals.keys)
+            if (!pendingIds.contains(id)) id,
+        ];
+        for (final id in stalePending) {
+          _pendingApprovals.remove(id)?.timer.cancel();
+        }
         final stale = [
           for (final id in _activeApprovalNotifications)
             if (!pendingIds.contains(id)) id,
@@ -273,6 +404,7 @@ class NotificationController {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _clearPendingTimers();
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }

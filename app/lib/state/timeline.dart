@@ -68,6 +68,11 @@ final class TurnEndItem extends TimelineItem {
   final TurnEnded end;
 }
 
+final class VerificationItem extends TimelineItem {
+  const VerificationItem(super.seq, super.ts, this.verification);
+  final VerificationUpdate verification;
+}
+
 enum NoticeKind { sessionStarted, sessionClosed, agentError, approvalMode }
 
 final class NoticeItem extends TimelineItem {
@@ -86,6 +91,7 @@ List<TimelineItem> buildTimeline(Iterable<SessionNotification> events) {
   final items = <TimelineItem>[];
   final toolIndex = <String, int>{};
   final toolOfPermission = <String, String>{};
+  int? activeVerificationIndex;
 
   void message(SessionNotification event, MessageRole role, String text) {
     final last = items.isEmpty ? null : items.last;
@@ -177,6 +183,17 @@ List<TimelineItem> buildTimeline(Iterable<SessionNotification> events) {
       case ApprovalModeChanged(:final mode, :final reason):
         items.add(NoticeItem(event.seq, event.ts, NoticeKind.approvalMode, text: mode.mode, reason: reason,
             approvalMode: mode));
+      case final VerificationUpdate verification:
+        if (verification.state == VerificationState.running) {
+          activeVerificationIndex = items.length;
+          items.add(VerificationItem(event.seq, event.ts, verification));
+        } else if (activeVerificationIndex != null) {
+          final existing = items[activeVerificationIndex] as VerificationItem;
+          items[activeVerificationIndex] = VerificationItem(existing.seq, existing.ts, verification);
+          activeVerificationIndex = null;
+        } else {
+          items.add(VerificationItem(event.seq, event.ts, verification));
+        }
       case UnknownUpdate():
         break;
     }

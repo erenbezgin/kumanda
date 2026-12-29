@@ -357,6 +357,19 @@ abstract final class S {
   static String seconds(int value) => '$value sn';
   static String minutesSeconds(int minutes, int seconds) => '$minutes dk $seconds sn';
 
+  // ------------------------------------------------------- verification
+  static const verificationRunning = 'Test çalışıyor…';
+  static const verificationPassed = 'Kanıtlandı: testler geçti';
+  static String verificationFailed(int? exitCode) =>
+      exitCode == null ? 'Testler geçmedi' : 'Testler geçmedi (çıkış kodu $exitCode)';
+  static const verificationTimeout = 'Test zaman aşımına uğradı';
+  static const verificationCancelled = 'Test iptal edildi';
+  static const verificationError = 'Test çalıştırılamadı';
+  static const verificationUnknown = 'Test durumu: bilinmiyor';
+  static const verificationNoOutput = 'Çıktı yok.';
+  static const noVerificationTest = 'test yok';
+  static const rerunVerification = 'Testi yeniden çalıştır';
+
   // -------------------------------------------------------- tool calls
   static const toolAwaitingApproval = 'Onay bekliyor';
   static const toolRunning = 'Çalışıyor';
@@ -522,10 +535,14 @@ abstract final class S {
   static const notifRedacted = '[GİZLİ]';
   static const notifLockscreenApproval = 'Onay bekliyor';
   static const notifLockscreenTurn = 'Tur bildirimi';
+  static const notifLockscreenVerification = 'Test bildirimi';
   static const notifReviewInApp = 'Uygulamada incele';
   static const notifTurnCompleted = 'Tur tamamlandı';
   static const notifTurnFailed = 'Tur hata ile bitti';
   static const notifAgentError = 'Agent hatası';
+  static String notifVerificationFailed(int? exitCode) => verificationFailed(exitCode);
+  static const notifVerificationTimeout = verificationTimeout;
+  static const notifVerificationError = verificationError;
 
   // -------------------------------------------------------------- files
   static const filesTitle = 'Dosyalar';

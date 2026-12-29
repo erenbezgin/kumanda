@@ -323,6 +323,17 @@ void main() {
     await settle();
     expect(state().ctrlSticky, isTrue);
 
+    // Three queries xterm answers by itself: none may postpone the idle lock.
+    socket.push({
+      'jsonrpc': '2.0',
+      'method': 'terminal/output',
+      'params': {'terminalId': 'term_1', 'offset': 3, 'end': 11, 'data': '\x1b[=c\x1b[18t', 'gap': 0},
+    });
+    await settle();
+    final replies = socket.sent.where((m) => m['method'] == 'terminal/input').toList();
+    expect(replies, isNotEmpty);
+    expect(replies.every((m) => (m['params'] as Map)['auto'] == true), isTrue);
+
     final inputsBefore = socket.sent.where((m) => m['method'] == 'terminal/input').length;
     state().activeTab!.terminal.textInput('c');
     await settle();

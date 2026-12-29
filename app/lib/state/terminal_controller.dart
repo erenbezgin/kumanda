@@ -551,7 +551,11 @@ class TerminalController extends Notifier<TerminalState> {
       if (_disposed || gen != _lockGeneration || !state.unlocked) return;
       final tab = _tabs[summary.terminalId];
       if (tab == null) continue;
-      final fromOffset = tab.hasReceivedOutput ? tab.lastEnd : null;
+      // From 0 for a tab not shown here yet, so the bridge reports what it dropped.
+      final fromOffset = tab.hasReceivedOutput ? tab.lastEnd : 0;
+      tab
+        ..cancelAckTimer()
+        ..lastAckedOffset = tab.lastEnd;
       final attached = await _client.terminalAttach(
         summary.terminalId,
         fromOffset: fromOffset,
@@ -561,9 +565,6 @@ class TerminalController extends Notifier<TerminalState> {
       if (target != null) {
         // Resize emulator silently without echoing a resize RPC; never overwrite
         // lastEnd here because output chunks from fromOffset arrive next.
-        target
-          ..cancelAckTimer()
-          ..lastAckedOffset = target.lastEnd;
         _resizeEmulatorSilently(target, attached.cols, attached.rows);
       }
     }
@@ -695,7 +696,12 @@ class TerminalController extends Notifier<TerminalState> {
     if (_disposed || !state.unlocked) return;
     final tab = _tabs[terminalId];
     if (tab == null || tab.exited || data.isEmpty) return;
-    if (_writingOutput || _bypassOutputTransform) {
+    if (_writingOutput) {
+      // The emulator answers a program's query: this must not count as use.
+      _sendInputChunks(terminalId, data, auto: true);
+      return;
+    }
+    if (_bypassOutputTransform) {
       _sendInputChunks(terminalId, data);
       return;
     }
@@ -713,10 +719,10 @@ class TerminalController extends Notifier<TerminalState> {
     _sendInputChunks(terminalId, outgoing);
   }
 
-  void _sendInputChunks(String terminalId, String text) {
+  void _sendInputChunks(String terminalId, String text, {bool auto = false}) {
     for (final chunk in splitUtf8Chunks(text)) {
       unawaited(
-        _client.terminalInput(terminalId, chunk).catchError((Object e) {
+        _client.terminalInput(terminalId, chunk, auto: auto).catchError((Object e) {
           if (_disposed) return;
           if (e is RpcException) {
             _handleRpcError(e);
@@ -803,6 +809,7 @@ class TerminalController extends Notifier<TerminalState> {
       case PermissionRequestReceived():
       case PendingPermissionsSynced():
       case BridgeHistoryReset():
+      case PresenceChanged():
         break;
     }
   }

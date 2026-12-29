@@ -140,4 +140,46 @@ void main() {
     );
     expect(agentErr.body, '${S.notifAgentError}: Bearer ${S.notifRedacted} failed');
   });
+
+  test('verification notification formatting never includes output or command text', () {
+    final failed = formatVerificationNotification(
+      const VerificationUpdate(
+        state: VerificationState.failed,
+        command: 'pytest --token super-secret-cmd',
+        exitCode: 3,
+        durationMs: 5000,
+        tail: 'SECRET_VALUE=top-secret-output\nFAIL',
+      ),
+      agentTitle: 'Claude Code',
+      cwd: r'C:\proj\kumanda',
+    );
+    expect(failed.title, 'Claude Code · kumanda');
+    expect(failed.body, S.verificationFailed(3));
+    expect(failed.body, isNot(contains('top-secret-output')));
+    expect(failed.body, isNot(contains('super-secret-cmd')));
+
+    final timeout = formatVerificationNotification(
+      const VerificationUpdate(state: VerificationState.timeout, tail: 'secret output'),
+      agentTitle: 'Codex',
+      cwd: r'C:\proj\kumanda',
+    );
+    expect(timeout.body, S.verificationTimeout);
+    expect(timeout.body, isNot(contains('secret output')));
+
+    final error = formatVerificationNotification(
+      const VerificationUpdate(state: VerificationState.error, tail: 'secret stack'),
+      agentTitle: 'Gemini',
+      cwd: r'C:\proj\kumanda',
+    );
+    expect(error.body, S.verificationError);
+    expect(error.body, isNot(contains('secret stack')));
+
+    final unknown = formatVerificationNotification(
+      const VerificationUpdate(state: VerificationState.unknown, tail: 'secret'),
+      agentTitle: 'Gemini',
+      cwd: r'C:\proj\kumanda',
+    );
+    expect(unknown.body, S.verificationUnknown);
+    expect(unknown.body, isNot(contains('secret')));
+  });
 }

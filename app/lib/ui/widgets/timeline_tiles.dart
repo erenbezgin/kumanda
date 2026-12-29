@@ -10,16 +10,20 @@ import '../format.dart';
 import 'edit_preview.dart';
 
 class TimelineTile extends StatelessWidget {
-  const TimelineTile({super.key, required this.item});
+  const TimelineTile({super.key, required this.item, this.showNoTest = false});
 
   final TimelineItem item;
+
+  /// Show a small "test yok" marker on completed turns when no check is defined.
+  final bool showNoTest;
 
   @override
   Widget build(BuildContext context) => switch (item) {
     final MessageItem message when message.role == MessageRole.thought => _ThoughtTile(message),
     final MessageItem message => _MessageBubble(message),
     final ToolCallItem tool => ToolCallTile(item: tool),
-    final TurnEndItem end => _TurnEndTile(end.end),
+    final TurnEndItem end => _TurnEndTile(end.end, showNoTest: showNoTest),
+    final VerificationItem check => VerificationTile(item: check),
     final NoticeItem notice => _NoticeTile(notice),
   };
 }
@@ -201,9 +205,10 @@ class _Resolution extends StatelessWidget {
 }
 
 class _TurnEndTile extends StatelessWidget {
-  const _TurnEndTile(this.end);
+  const _TurnEndTile(this.end, {this.showNoTest = false});
 
   final TurnEnded end;
+  final bool showNoTest;
 
   @override
   Widget build(BuildContext context) {
@@ -230,10 +235,104 @@ class _TurnEndTile extends StatelessWidget {
           Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Icon(icon, size: 16, color: color)),
           Flexible(
             flex: 4,
-            child: Text(text, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: color)),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 2,
+              children: [
+                Text(text, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: color)),
+                if (end.status == TurnStatus.completed && showNoTest)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      S.noVerificationTest,
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.outline),
+                    ),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(width: 8),
           const Expanded(child: Divider()),
+        ],
+      ),
+    );
+  }
+}
+
+class VerificationTile extends StatelessWidget {
+  const VerificationTile({super.key, required this.item});
+
+  final VerificationItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final check = item.verification;
+    final running = check.state == VerificationState.running;
+    final (IconData icon, String label, Color color) = switch (check.state) {
+      VerificationState.running => (Icons.pending_outlined, S.verificationRunning, colors.primary),
+      VerificationState.passed => (Icons.verified_outlined, S.verificationPassed, colors.primary),
+      VerificationState.failed => (Icons.cancel_outlined, S.verificationFailed(check.exitCode), colors.error),
+      VerificationState.timeout => (Icons.timer_off_outlined, S.verificationTimeout, colors.tertiary),
+      VerificationState.cancelled => (Icons.stop_circle_outlined, S.verificationCancelled, colors.outline),
+      VerificationState.error => (Icons.error_outline, S.verificationError, colors.error),
+      VerificationState.unknown => (Icons.help_outline, S.verificationUnknown, colors.outline),
+    };
+    final duration = !running && check.durationMs != null ? formatDuration(check.durationMs!) : null;
+    final hasSubtitle = check.command.isNotEmpty || duration != null;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      color: colors.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(icon, color: color),
+        title: Text(label, style: theme.textTheme.titleSmall?.copyWith(color: color)),
+        subtitle: hasSubtitle
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (check.command.isNotEmpty)
+                    Text(
+                      check.command,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                    ),
+                  if (duration != null)
+                    Text(duration, style: theme.textTheme.bodySmall?.copyWith(color: colors.outline)),
+                ],
+              )
+            : null,
+        trailing: running
+            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : null,
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (check.tail.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLowest,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SelectableText(
+                check.tail,
+                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+              ),
+            )
+          else if (!running)
+            Text(S.verificationNoOutput, style: theme.textTheme.bodySmall?.copyWith(color: colors.outline)),
         ],
       ),
     );

@@ -122,6 +122,12 @@ final class FeaturesChanged extends BridgeEvent {
   final BridgeFeatures features;
 }
 
+/// The bridge sent `presence/changed` (active presence at the PC changed).
+final class PresenceChanged extends BridgeEvent {
+  const PresenceChanged(this.atPc);
+  final bool atPc;
+}
+
 final class TerminalOutputReceived extends BridgeEvent {
   const TerminalOutputReceived(this.event);
   final TerminalOutputEvent event;
@@ -511,6 +517,8 @@ class BridgeClient {
         _handleUpdate(conn, params);
       case RpcNotification(method: 'features/changed', :final params):
         _handleFeaturesChanged(conn, params);
+      case RpcNotification(method: 'presence/changed', :final params):
+        _handlePresenceChanged(conn, params);
       case RpcNotification(method: 'terminal/output', :final params):
         _handleTerminalOutput(conn, params);
       case RpcNotification(method: 'terminal/exited', :final params):
@@ -597,6 +605,13 @@ class BridgeClient {
     final featuresJson = optJson(params, 'features');
     if (featuresJson == null) return;
     _emit(FeaturesChanged(BridgeFeatures.fromJson(featuresJson)));
+  }
+
+  void _handlePresenceChanged(_Connection conn, Json params) {
+    if (!conn.ready) return;
+    final atPc = optBool(params, 'atPc');
+    if (atPc == null) return;
+    _emit(PresenceChanged(atPc));
   }
 
   void _handleTerminalOutput(_Connection conn, Json params) {
@@ -714,6 +729,15 @@ class BridgeClient {
           'result',
         ),
       );
+
+  /// Re-runs the PC-defined verification check for [sessionId].
+  /// No command text is sent; the bridge runs only its configured command.
+  Future<VerificationUpdate> runVerification(String sessionId) async => VerificationUpdate.fromJson(
+    asJson(
+      await request('verification/run', {'sessionId': sessionId}, timeout: const Duration(minutes: 65)),
+      'result',
+    ),
+  );
 
   /// Opens [path] in the PC's [ide] (one of `initialize.ides`).
   Future<void> openInIde(String path, String ide) => request('ide/open', {'path': path, 'ide': ide});
@@ -912,8 +936,9 @@ class BridgeClient {
   Future<void> terminalDetach(String terminalId) =>
       request('terminal/detach', {'terminalId': terminalId});
 
-  Future<void> terminalInput(String terminalId, String data) =>
-      request('terminal/input', {'terminalId': terminalId, 'data': data});
+  /// [auto]: written by the emulator, not the user; does not postpone the idle lock.
+  Future<void> terminalInput(String terminalId, String data, {bool auto = false}) =>
+      request('terminal/input', {'terminalId': terminalId, 'data': data, if (auto) 'auto': true});
 
   Future<void> terminalResize({
     required String terminalId,

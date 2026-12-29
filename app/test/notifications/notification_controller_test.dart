@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumanda/l10n/strings.dart';
@@ -26,6 +28,58 @@ Json _update(int seq, String sessionId, Json update) => {
   'params': {'sessionId': sessionId, 'seq': seq, 'ts': '2026-11-30T15:05:00.000Z', 'update': update},
 };
 
+class _FakeTimer implements Timer {
+  _FakeTimer(this.at, this.callback, this._scheduler);
+
+  final Duration at;
+  final void Function() callback;
+  final _FakeScheduler _scheduler;
+  bool _active = true;
+  int _tick = 0;
+
+  @override
+  void cancel() {
+    _active = false;
+    _scheduler._timers.remove(this);
+  }
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => _tick;
+}
+
+class _FakeScheduler {
+  Duration _elapsed = Duration.zero;
+  final List<_FakeTimer> _timers = [];
+
+  Timer create(Duration duration, void Function() callback) {
+    final timer = _FakeTimer(_elapsed + duration, callback, this);
+    _timers.add(timer);
+    return timer;
+  }
+
+  void advance(Duration by) {
+    final target = _elapsed + by;
+    while (true) {
+      _FakeTimer? next;
+      for (final timer in _timers) {
+        if (timer._active && timer.at <= target && (next == null || timer.at < next.at)) {
+          next = timer;
+        }
+      }
+      if (next == null) break;
+      _elapsed = next.at;
+      next._active = false;
+      next._tick++;
+      _timers.remove(next);
+      next.callback();
+    }
+    _elapsed = target;
+  }
+}
+
 void main() {
   late FakeBridge bridge;
   late FakeNotificationPlatform platform;
@@ -33,6 +87,7 @@ void main() {
   late MemoryNotificationSettingsStorage settingsStorage;
   late ProviderContainer container;
   late DateTime fakeNow;
+  late _FakeScheduler scheduler;
 
   NotificationController controller() => container.read(notificationControllerProvider);
 
@@ -42,6 +97,7 @@ void main() {
     pairingStorage = MemoryPairingStorage(pairing);
     settingsStorage = MemoryNotificationSettingsStorage();
     fakeNow = DateTime.utc(2026, 11, 29, 15, 20);
+    scheduler = _FakeScheduler();
     container = ProviderContainer(
       overrides: [
         bridgeClientProvider.overrideWithValue(BridgeClient(connector: bridge.connect, backoff: const [Duration.zero])),
@@ -49,7 +105,7 @@ void main() {
         notificationSettingsStorageProvider.overrideWithValue(settingsStorage),
         notificationPlatformProvider.overrideWithValue(platform),
         notificationControllerProvider.overrideWith((ref) {
-          final c = NotificationController(ref, now: () => fakeNow);
+          final c = NotificationController(ref, now: () => fakeNow, createTimer: scheduler.create);
           ref.onDispose(c.dispose);
           return c;
         }),
@@ -345,5 +401,275 @@ void main() {
     await container.read(pairingProvider.notifier).forget();
     await settle();
     expect(platform.stopCount, greaterThan(afterReenableStops));
+  });
+
+  test('verification notifications fire only for live failed/timeout/error without output text', () async {
+    final socket = await welcomed(sessions: [_session('s1', 'idle')], latestSeq: 1, replay: 1);
+    controller().setForeground(false);
+
+    // Replayed failure does not notify.
+    socket.push(
+      _update(1, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'failed',
+        'command': 'pytest --token secret-cmd',
+        'exitCode': 1,
+        'durationMs': 500,
+        'tail': 'SECRET_OUTPUT',
+      }),
+    );
+    await settle();
+    expect(platform.shownTurns, isEmpty);
+
+    // Running, passed, cancelled and unknown states produce no notification.
+    for (final (seq, state) in [(2, 'running'), (3, 'passed'), (4, 'cancelled'), (5, 'mystery')]) {
+      socket.push(
+        _update(seq, 's1', {
+          'sessionUpdate': 'verification',
+          'state': state,
+          'command': 'pytest',
+          'exitCode': state == 'passed' ? 0 : null,
+          'durationMs': 100,
+          'tail': 'output-$state',
+        }),
+      );
+    }
+    await settle();
+    expect(platform.shownTurns, isEmpty);
+
+    // Failed, timeout and error notify without tail or command text.
+    socket.push(
+      _update(6, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'failed',
+        'command': 'pytest --token secret-cmd',
+        'exitCode': 2,
+        'durationMs': 1000,
+        'tail': 'LEAK=super-secret-tail',
+      }),
+    );
+    socket.push(
+      _update(7, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'timeout',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 600000,
+        'tail': 'TIMEOUT_SECRET',
+      }),
+    );
+    socket.push(
+      _update(8, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'error',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 10,
+        'tail': 'ERROR_SECRET',
+      }),
+    );
+    await settle();
+    expect(platform.shownTurns, hasLength(3));
+    expect(platform.shownTurns[0].body, S.verificationFailed(2));
+    expect(platform.shownTurns[0].publicText, S.notifLockscreenVerification);
+    expect(platform.shownTurns[0].body, isNot(contains('super-secret-tail')));
+    expect(platform.shownTurns[0].body, isNot(contains('secret-cmd')));
+    expect(platform.shownTurns[1].body, S.verificationTimeout);
+    expect(platform.shownTurns[1].body, isNot(contains('TIMEOUT_SECRET')));
+    expect(platform.shownTurns[2].body, S.verificationError);
+    expect(platform.shownTurns[2].body, isNot(contains('ERROR_SECRET')));
+
+    // Suppressed when viewing that session in foreground.
+    controller()
+      ..setForeground(true)
+      ..setActiveSession('s1');
+    socket.push(
+      _update(9, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'failed',
+        'command': 'pytest',
+        'exitCode': 1,
+        'durationMs': 100,
+        'tail': 'hidden',
+      }),
+    );
+    await settle();
+    expect(platform.shownTurns, hasLength(3));
+
+    // Suppressed when turn notifications are disabled.
+    controller()
+      ..setForeground(false)
+      ..setActiveSession(null);
+    await container.read(notificationSettingsProvider.notifier).setTurnNotifications(false);
+    await settle();
+    socket.push(
+      _update(10, 's1', {
+        'sessionUpdate': 'verification',
+        'state': 'failed',
+        'command': 'pytest',
+        'exitCode': 1,
+        'durationMs': 100,
+        'tail': 'hidden',
+      }),
+    );
+    await settle();
+    expect(platform.shownTurns, hasLength(3));
+  });
+
+  group('presence delays', () {
+    Future<FakeSocket> welcomedAtPc({int pending = 0}) async {
+      final socket = bridge.sockets.last;
+      socket.push({
+        'jsonrpc': '2.0',
+        'id': socket.initialize['id'],
+        'result': {
+          'latestSeq': 0,
+          'replay': {'count': 0, 'truncated': false},
+          'pendingPermissions': pending,
+          'presence': {'atPc': true},
+          'sessions': [_session('s1', 'running')],
+        },
+      });
+      await settle();
+      return socket;
+    }
+
+    void setPresence(FakeSocket socket, bool atPc) {
+      socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': atPc}});
+    }
+
+    test('turn-finished notification is delayed 20 s and dropped if still at PC', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      socket.push(_update(1, 's1', {'sessionUpdate': 'turn_end', 'status': 'completed', 'isError': false}));
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+
+      scheduler.advance(const Duration(seconds: 19));
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+
+      scheduler.advance(const Duration(seconds: 1));
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+
+      // Even turning presence off after the drop does not resurrect the dropped notification.
+      setPresence(socket, false);
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+    });
+
+    test('turn-finished notification shows at once when presence turns false before 20 s', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      socket.push(_update(1, 's1', {'sessionUpdate': 'turn_end', 'status': 'completed', 'isError': false}));
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+
+      scheduler.advance(const Duration(seconds: 5));
+      setPresence(socket, false);
+      await settle();
+      expect(platform.shownTurns, hasLength(1));
+
+      // No duplicate when the remaining time passes.
+      scheduler.advance(const Duration(seconds: 20));
+      await settle();
+      expect(platform.shownTurns, hasLength(1));
+    });
+
+    test('approval notification is delayed 20 s and still shown while at PC (never dropped)', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      askSafeWrite(socket, 'perm_at_pc');
+      await settle();
+      expect(platform.shownApprovals, isEmpty);
+
+      scheduler.advance(const Duration(seconds: 19));
+      await settle();
+      expect(platform.shownApprovals, isEmpty);
+
+      // Presence is still true at 20 s, yet the approval is shown.
+      scheduler.advance(const Duration(seconds: 1));
+      await settle();
+      expect(platform.shownApprovals.map((a) => a.permissionId), ['perm_at_pc']);
+    });
+
+    test('approval notification shows at once when presence turns false and skips resolved ones', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      askSafeWrite(socket, 'perm_flush');
+      askSafeWrite(socket, 'perm_resolved');
+      await settle();
+      expect(platform.shownApprovals, isEmpty);
+
+      // Resolve one before presence clears.
+      socket.push(
+        _update(1, 's1', {
+          'sessionUpdate': 'permission_resolved',
+          'permissionId': 'perm_resolved',
+          'optionId': 'allow',
+          'decidedBy': 'client',
+        }),
+      );
+      await settle();
+
+      scheduler.advance(const Duration(seconds: 4));
+      setPresence(socket, false);
+      await settle();
+      expect(platform.shownApprovals.map((a) => a.permissionId), ['perm_flush']);
+
+      scheduler.advance(const Duration(seconds: 20));
+      await settle();
+      expect(platform.shownApprovals, hasLength(1));
+    });
+
+    test('pending approval dropped during reconnect sync is never shown', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      askSafeWrite(socket, 'perm_stale');
+      await settle();
+      expect(platform.shownApprovals, isEmpty);
+
+      socket.drop();
+      await settle();
+      bridge.sockets.last.push({
+        'jsonrpc': '2.0',
+        'id': bridge.sockets.last.initialize['id'],
+        'result': {
+          'latestSeq': 0,
+          'replay': {'count': 0, 'truncated': false},
+          'pendingPermissions': 0,
+          'presence': {'atPc': true},
+          'sessions': [_session('s1', 'running')],
+        },
+      });
+      await settle();
+
+      scheduler.advance(const Duration(seconds: 20));
+      await settle();
+      expect(platform.shownApprovals, isEmpty);
+    });
+
+    test('disabling turn notifications drops queued turn but still shows queued approval', () async {
+      final socket = await welcomedAtPc();
+      controller().setForeground(false);
+
+      socket.push(_update(1, 's1', {'sessionUpdate': 'turn_end', 'status': 'completed', 'isError': false}));
+      askSafeWrite(socket, 'perm_keep');
+      await settle();
+
+      await container.read(notificationSettingsProvider.notifier).setTurnNotifications(false);
+      await settle();
+
+      setPresence(socket, false);
+      await settle();
+      expect(platform.shownTurns, isEmpty);
+      expect(platform.shownApprovals.map((a) => a.permissionId), ['perm_keep']);
+    });
   });
 }

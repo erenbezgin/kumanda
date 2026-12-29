@@ -238,6 +238,36 @@ void main() {
     expect(socket.sent.last['error'], containsPair('code', RpcErrorCode.methodNotFound));
   });
 
+  test('presence/changed emits PresenceChanged and ignores invalid payloads', () async {
+    final socket = await connected();
+    socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': true}});
+    socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': 'yes'}});
+    socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': false}});
+    await settle();
+    expect(events.whereType<PresenceChanged>().map((e) => e.atPc), [true, false]);
+  });
+
+  test('runVerification sends only sessionId and parses the result', () async {
+    final socket = await connected();
+    final running = client.runVerification('sess_1');
+    await settle();
+    final request = socket.lastRequest('verification/run');
+    expect(request['params'], {'sessionId': 'sess_1'});
+    socket.reply(request, {
+      'state': 'passed',
+      'command': 'pytest',
+      'exitCode': 0,
+      'durationMs': 4200,
+      'tail': 'ok',
+    });
+    final outcome = await running;
+    expect(outcome.state, VerificationState.passed);
+    expect(outcome.command, 'pytest');
+    expect(outcome.exitCode, 0);
+    expect(outcome.durationMs, 4200);
+    expect(outcome.tail, 'ok');
+  });
+
   test('disconnect stops reconnecting and forgets the position', () async {
     final socket = await connected();
     socket.update(7);

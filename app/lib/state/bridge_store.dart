@@ -45,6 +45,7 @@ class BridgeState {
     this.permissionTimeout = const Duration(minutes: 10),
     this.bridgeVersion = '',
     this.features = BridgeFeatures.defaults,
+    this.atPc = false,
   });
 
   final Map<String, SessionInfo> sessions;
@@ -59,6 +60,9 @@ class BridgeState {
   final Duration permissionTimeout;
   final String bridgeVersion;
   final BridgeFeatures features;
+
+  /// Whether a local desktop island client reported active presence at the PC.
+  final bool atPc;
 
   /// Newest first.
   List<SessionInfo> get sessionList {
@@ -101,6 +105,7 @@ class BridgeState {
     Duration? permissionTimeout,
     String? bridgeVersion,
     BridgeFeatures? features,
+    bool? atPc,
   }) => BridgeState(
     sessions: sessions ?? this.sessions,
     timelines: timelines ?? this.timelines,
@@ -110,6 +115,7 @@ class BridgeState {
     permissionTimeout: permissionTimeout ?? this.permissionTimeout,
     bridgeVersion: bridgeVersion ?? this.bridgeVersion,
     features: features ?? this.features,
+    atPc: atPc ?? this.atPc,
   );
 }
 
@@ -163,6 +169,8 @@ class BridgeStore extends Notifier<BridgeState> {
         state = state.copyWith(timelines: {}, approvals: {});
       case FeaturesChanged(:final features):
         state = state.copyWith(features: features);
+      case PresenceChanged(:final atPc):
+        state = state.copyWith(atPc: atPc);
       case TerminalOutputReceived():
       case TerminalExitedReceived():
       case TerminalLockedReceived():
@@ -178,6 +186,7 @@ class BridgeStore extends Notifier<BridgeState> {
       permissionTimeout: result.permissionTimeout,
       bridgeVersion: result.bridgeVersion,
       features: result.features,
+      atPc: result.atPc,
       timelines: result.replayTruncated
           // Missed more events than the replay holds: reload what is on screen.
           ? {for (final entry in state.timelines.entries) entry.key: entry.value.withHistoryLoaded(false)}
@@ -304,6 +313,9 @@ class BridgeStore extends Notifier<BridgeState> {
       state = state.copyWith(sessions: {...state.sessions, sessionId: info.copyWith(approvalMode: applied)});
     }
   }
+
+  /// Re-runs the PC-defined verification check for [sessionId].
+  Future<VerificationUpdate> runVerification(String sessionId) => _client.runVerification(sessionId);
 
   Future<GitStatus> gitStatus(String path) => _client.gitStatus(path);
 

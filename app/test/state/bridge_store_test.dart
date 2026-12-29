@@ -188,6 +188,38 @@ void main() {
     expect(timeline.events.map((e) => e.seq), [1, 2]);
   });
 
+  test('atPc comes from initialize and tracks presence/changed events', () async {
+    expect(state().atPc, isFalse);
+    final socket = bridge.sockets.last;
+    socket.push({
+      'jsonrpc': '2.0',
+      'id': socket.initialize['id'],
+      'result': {
+        'latestSeq': 0,
+        'replay': {'count': 0, 'truncated': false},
+        'pendingPermissions': 0,
+        'presence': {'atPc': true},
+        'sessions': [session('a', 'idle')],
+      },
+    });
+    await settle();
+    expect(state().atPc, isTrue);
+
+    socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': false}});
+    await settle();
+    expect(state().atPc, isFalse);
+
+    socket.push({'jsonrpc': '2.0', 'method': 'presence/changed', 'params': {'atPc': true}});
+    await settle();
+    expect(state().atPc, isTrue);
+
+    socket.drop();
+    await settle();
+    bridge.sockets.last.welcome(sessions: [session('a', 'idle')]);
+    await settle();
+    expect(state().atPc, isFalse);
+  });
+
   test('removing the pairing disconnects and clears the mirror', () async {
     final socket = await welcomed(sessions: [session('a', 'idle')]);
     await container.read(pairingProvider.notifier).forget();

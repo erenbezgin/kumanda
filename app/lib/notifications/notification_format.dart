@@ -239,3 +239,21 @@ String _redactCommandSecretPaths(String command) {
   final title = notificationTitle(agentTitle, cwd);
   return (title: title, body: sanitizeNotificationText('${S.notifAgentError}: ${error.message}'));
 }
+
+/// Formats a failed, timed-out or errored verification check notification.
+///
+/// Output text (`tail`) and command text are intentionally never included.
+({String title, String body}) formatVerificationNotification(
+  VerificationUpdate update, {
+  required String agentTitle,
+  required String cwd,
+}) {
+  final title = notificationTitle(agentTitle, cwd);
+  final raw = switch (update.state) {
+    VerificationState.failed => S.notifVerificationFailed(update.exitCode),
+    VerificationState.timeout => S.notifVerificationTimeout,
+    VerificationState.error => S.notifVerificationError,
+    _ => S.verificationUnknown,
+  };
+  return (title: title, body: sanitizeNotificationText(raw));
+}

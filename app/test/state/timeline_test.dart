@@ -126,6 +126,85 @@ void main() {
     expect(items, hasLength(3));
   });
 
+  test('verification updates fold per run and keep separate runs as separate tiles', () {
+    final items = buildTimeline([
+      event(1, {
+        'sessionUpdate': 'verification',
+        'state': 'running',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 0,
+        'tail': '',
+      }),
+      event(2, {
+        'sessionUpdate': 'verification',
+        'state': 'passed',
+        'command': 'pytest',
+        'exitCode': 0,
+        'durationMs': 2500,
+        'tail': '1 passed',
+      }),
+      event(3, {
+        'sessionUpdate': 'verification',
+        'state': 'running',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 0,
+        'tail': '',
+      }),
+      event(4, text('user_message_chunk', 'yeni istek')),
+      event(5, {'sessionUpdate': 'session_state', 'state': 'running'}),
+      event(6, {
+        'sessionUpdate': 'verification',
+        'state': 'cancelled',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 300,
+        'tail': '',
+      }),
+      event(7, {
+        'sessionUpdate': 'verification',
+        'state': 'failed',
+        'command': 'pytest',
+        'exitCode': 1,
+        'durationMs': 900,
+        'tail': '1 failed',
+      }),
+      event(8, {
+        'sessionUpdate': 'verification',
+        'state': 'running',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 0,
+        'tail': '',
+      }),
+      event(9, {
+        'sessionUpdate': 'verification',
+        'state': 'mystery',
+        'command': 'pytest',
+        'exitCode': null,
+        'durationMs': 100,
+        'tail': '',
+      }),
+    ]);
+
+    final checks = items.whereType<VerificationItem>().toList();
+    expect(checks, hasLength(4));
+    expect(checks[0].seq, 1);
+    expect(checks[0].verification.state, VerificationState.passed);
+    expect(checks[0].verification.durationMs, 2500);
+    // Cancelled after intervening user message still replaces its own running tile.
+    expect(checks[1].seq, 3);
+    expect(checks[1].verification.state, VerificationState.cancelled);
+    // Terminal event with no preceding running still creates a tile.
+    expect(checks[2].seq, 7);
+    expect(checks[2].verification.state, VerificationState.failed);
+    // Unknown state replaces running and never becomes passed.
+    expect(checks[3].seq, 8);
+    expect(checks[3].verification.state, VerificationState.unknown);
+    expect(items.whereType<MessageItem>().single.text, 'yeni istek');
+  });
+
   test('SessionTimeline keeps events sorted and unique', () {
     var timeline = SessionTimeline.empty.add(deniedWrite[5]).add(deniedWrite[9]);
     timeline = timeline.add(deniedWrite[9]); // duplicate

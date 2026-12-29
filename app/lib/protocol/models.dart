@@ -51,6 +51,18 @@ class ApprovalModeInfo {
   bool get isAuto => mode != ask;
 }
 
+/// Whether the PC has a verification check command defined for a session's folder.
+class VerificationInfo {
+  const VerificationInfo({this.defined = false});
+
+  static const none = VerificationInfo();
+
+  factory VerificationInfo.fromJson(Json? json) =>
+      json == null ? none : VerificationInfo(defined: optBool(json, 'defined') ?? false);
+
+  final bool defined;
+}
+
 class SessionInfo {
   const SessionInfo({
     required this.sessionId,
@@ -65,6 +77,7 @@ class SessionInfo {
     this.model,
     this.effort,
     this.approvalMode = ApprovalModeInfo.none,
+    this.verification = VerificationInfo.none,
   });
 
   factory SessionInfo.fromJson(Json json) => SessionInfo(
@@ -80,6 +93,7 @@ class SessionInfo {
     model: optString(json, 'model'),
     effort: optString(json, 'effort'),
     approvalMode: ApprovalModeInfo.fromJson(optJson(json, 'approvalMode')),
+    verification: VerificationInfo.fromJson(optJson(json, 'verification')),
   );
 
   final String sessionId;
@@ -98,6 +112,7 @@ class SessionInfo {
   final String? model;
   final String? effort;
   final ApprovalModeInfo approvalMode;
+  final VerificationInfo verification;
 
   bool get isOpen => state != SessionState.closed;
 
@@ -111,6 +126,7 @@ class SessionInfo {
     String? model,
     String? effort,
     ApprovalModeInfo? approvalMode,
+    VerificationInfo? verification,
   }) => SessionInfo(
     sessionId: sessionId,
     agent: agent ?? this.agent,
@@ -124,6 +140,7 @@ class SessionInfo {
     model: model ?? this.model,
     effort: effort ?? this.effort,
     approvalMode: approvalMode ?? this.approvalMode,
+    verification: verification ?? this.verification,
   );
 }
 
@@ -309,6 +326,7 @@ class InitializeResult {
     this.ides = const [],
     this.maxApprovalMode = ApprovalModeInfo.ask,
     this.features = BridgeFeatures.defaults,
+    this.atPc = false,
   });
 
   factory InitializeResult.fromJson(Json json) {
@@ -332,6 +350,7 @@ class InitializeResult {
         milliseconds: ((optNum(json, 'permissionTimeoutSeconds') ?? 600) * 1000).round(),
       ),
       features: BridgeFeatures.fromJson(optJson(json, 'features')),
+      atPc: optBool(optJson(json, 'presence') ?? const {}, 'atPc') ?? false,
     );
   }
 
@@ -352,6 +371,9 @@ class InitializeResult {
   final int pendingPermissions;
   final Duration permissionTimeout;
   final BridgeFeatures features;
+
+  /// Whether a local desktop island client reported active presence at the PC.
+  final bool atPc;
 }
 
 // ---------------------------------------------------------------- tool calls
@@ -503,6 +525,7 @@ sealed class SessionUpdate {
         ApprovalModeInfo.fromJson(json),
         reason: optString(json, 'reason'),
       ),
+      'verification' => VerificationUpdate.fromJson(json),
       _ => UnknownUpdate(kind, json),
     };
   }
@@ -726,6 +749,52 @@ final class ApprovalModeChanged extends SessionUpdate {
 
   /// `client`, `turn_end` or `expired`.
   final String? reason;
+}
+
+/// State of a PC-defined verification check (`verification` update and `verification/run`).
+enum VerificationState {
+  running,
+  passed,
+  failed,
+  timeout,
+  cancelled,
+  error,
+  unknown;
+
+  static VerificationState parse(Object? value) => switch (value) {
+    'running' => running,
+    'passed' => passed,
+    'failed' => failed,
+    'timeout' => timeout,
+    'cancelled' => cancelled,
+    'error' => error,
+    _ => unknown,
+  };
+}
+
+/// Outcome or progress of the bridge's own verification command ("Kanıtlı Bitti").
+final class VerificationUpdate extends SessionUpdate {
+  const VerificationUpdate({
+    required this.state,
+    this.command = '',
+    this.exitCode,
+    this.durationMs,
+    this.tail = '',
+  });
+
+  factory VerificationUpdate.fromJson(Json json) => VerificationUpdate(
+    state: VerificationState.parse(json['state']),
+    command: optString(json, 'command') ?? '',
+    exitCode: optInt(json, 'exitCode'),
+    durationMs: optInt(json, 'durationMs'),
+    tail: optString(json, 'tail') ?? '',
+  );
+
+  final VerificationState state;
+  final String command;
+  final int? exitCode;
+  final int? durationMs;
+  final String tail;
 }
 
 final class AgentError extends SessionUpdate {

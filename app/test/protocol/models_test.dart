@@ -40,6 +40,7 @@ void main() {
     expect(result.replayTruncated, isFalse);
     expect(result.pendingPermissions, 1);
     expect(result.permissionTimeout, const Duration(minutes: 10));
+    expect(result.atPc, isFalse);
     final session = result.sessions.single;
     expect(session.sessionId, 'sess_3f');
     expect(session.cwd, r'C:\projeler\app');
@@ -47,6 +48,46 @@ void main() {
     expect(session.isOpen, isTrue);
     expect(session.createdAt, DateTime.utc(2026, 11, 29, 15, 17, 53, 112));
     expect(session.closedAt, isNull);
+    expect(session.verification.defined, isFalse);
+  });
+
+  test('initialize presence and session verification.defined', () {
+    final result = InitializeResult.fromJson(
+      decode('''
+{
+  "presence": {"atPc": true},
+  "sessions": [
+    {"sessionId": "a", "verification": {"defined": true}},
+    {"sessionId": "b", "verification": {"defined": false}},
+    {"sessionId": "c"}
+  ]
+}'''),
+    );
+    expect(result.atPc, isTrue);
+    expect(result.sessions.map((s) => s.verification.defined), [true, false, false]);
+  });
+
+  test('verification update parses known and unknown states (SCHEMA §4.1)', () {
+    final cases = [
+      ('running', VerificationState.running),
+      ('passed', VerificationState.passed),
+      ('failed', VerificationState.failed),
+      ('timeout', VerificationState.timeout),
+      ('cancelled', VerificationState.cancelled),
+      ('error', VerificationState.error),
+      ('something_new', VerificationState.unknown),
+    ];
+    for (final (raw, expected) in cases) {
+      final update = parseUpdate(
+        '{"sessionUpdate": "verification", "state": "$raw", "command": "pytest", '
+        '"exitCode": ${raw == 'failed' ? 2 : 'null'}, "durationMs": 1234, "tail": "out"}',
+      ) as VerificationUpdate;
+      expect(update.state, expected, reason: raw);
+      expect(update.command, 'pytest');
+      expect(update.durationMs, 1234);
+      expect(update.tail, 'out');
+      expect(update.exitCode, raw == 'failed' ? 2 : isNull);
+    }
   });
 
   test('agent statuses (SCHEMA §2)', () {
