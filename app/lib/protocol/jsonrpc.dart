@@ -22,6 +22,16 @@ abstract final class RpcErrorCode {
   static const ideNotAvailable = -32005;
   static const notARepository = -32006;
   static const gitFailed = -32007;
+  static const featureDisabled = -32008;
+  static const fileNotFound = -32009;
+  static const fileChanged = -32010;
+  static const fileBlocked = -32011;
+  static const fileTooLarge = -32012;
+  static const notText = -32013;
+  static const fileOpFailed = -32014;
+  static const terminalLocked = -32015;
+  static const terminalNotFound = -32016;
+  static const terminalFailed = -32017;
 }
 
 /// WebSocket close codes the bridge uses (SCHEMA.md §7).
@@ -47,11 +57,12 @@ class RpcError {
 
 /// A request that failed with a JSON-RPC error.
 class RpcException implements Exception {
-  const RpcException(this.code, this.message, {this.method});
+  const RpcException(this.code, this.message, {this.method, this.data});
 
   final int code;
   final String message;
   final String? method;
+  final Object? data;
 
   @override
   String toString() => 'RpcException($code${method == null ? '' : ' $method'}: $message)';

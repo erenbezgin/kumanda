@@ -159,6 +159,7 @@ class NotificationController {
     if (_disposed) return;
     switch (event) {
       case BridgeConnected():
+      case FeaturesChanged():
         break;
       case PermissionRequestReceived(:final request):
         if (!_notificationsActive) return;

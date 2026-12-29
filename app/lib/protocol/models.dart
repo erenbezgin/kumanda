@@ -4,6 +4,7 @@
 /// the app cannot work without and lenient for everything else.
 library;
 
+import 'file_models.dart';
 import 'json.dart';
 
 // ------------------------------------------------------------------ sessions
@@ -307,6 +308,7 @@ class InitializeResult {
     required this.permissionTimeout,
     this.ides = const [],
     this.maxApprovalMode = ApprovalModeInfo.ask,
+    this.features = BridgeFeatures.defaults,
   });
 
   factory InitializeResult.fromJson(Json json) {
@@ -329,6 +331,7 @@ class InitializeResult {
       permissionTimeout: Duration(
         milliseconds: ((optNum(json, 'permissionTimeoutSeconds') ?? 600) * 1000).round(),
       ),
+      features: BridgeFeatures.fromJson(optJson(json, 'features')),
     );
   }
 
@@ -348,6 +351,7 @@ class InitializeResult {
   /// How many `session/request_permission` frames follow the replay as re-sends.
   final int pendingPermissions;
   final Duration permissionTimeout;
+  final BridgeFeatures features;
 }
 
 // ---------------------------------------------------------------- tool calls

@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'connection_diagnosis.dart';
+import 'file_models.dart';
 import 'git_models.dart';
 import 'json.dart';
 import 'jsonrpc.dart';
@@ -112,6 +113,12 @@ final class PendingPermissionsSynced extends BridgeEvent {
 /// reconnects and gets a fresh replay.
 final class BridgeHistoryReset extends BridgeEvent {
   const BridgeHistoryReset();
+}
+
+/// The bridge sent `features/changed` (e.g. a PC switch was toggled).
+final class FeaturesChanged extends BridgeEvent {
+  const FeaturesChanged(this.features);
+  final BridgeFeatures features;
 }
 
 class BridgeDisconnectedException implements Exception {
@@ -486,6 +493,8 @@ class BridgeClient {
         _handleResponse(conn, message);
       case RpcNotification(method: 'session/update', :final params):
         _handleUpdate(conn, params);
+      case RpcNotification(method: 'features/changed', :final params):
+        _handleFeaturesChanged(conn, params);
       case RpcNotification():
         break;
       case RpcRequest(method: 'session/request_permission'):
@@ -518,7 +527,7 @@ class BridgeClient {
     if (completer == null || completer.isCompleted) return;
     final error = response.error;
     if (error != null) {
-      completer.completeError(RpcException(error.code, error.message));
+      completer.completeError(RpcException(error.code, error.message, data: error.data));
     } else {
       completer.complete(response.result);
     }
@@ -561,6 +570,13 @@ class BridgeClient {
     _emit(SessionUpdateReceived(notification, replayed: replayed));
   }
 
+  void _handleFeaturesChanged(_Connection conn, Json params) {
+    if (!conn.ready) return;
+    final featuresJson = optJson(params, 'features');
+    if (featuresJson == null) return;
+    _emit(FeaturesChanged(BridgeFeatures.fromJson(featuresJson)));
+  }
+
   void _handlePermissionRequest(_Connection conn, RpcRequest message) {
     if (!conn.ready) return;
     final resent = conn.resendLeft > 0;
@@ -592,7 +608,7 @@ class BridgeClient {
       return Future.error(const BridgeDisconnectedException());
     }
     final future = completer.future.catchError(
-      (Object e) => throw e is RpcException ? RpcException(e.code, e.message, method: method) : e,
+      (Object e) => throw e is RpcException ? RpcException(e.code, e.message, method: method, data: e.data) : e,
     );
     if (waitForever) return future;
     final limit = timeout ?? requestTimeout;
@@ -660,6 +676,135 @@ class BridgeClient {
   /// A commit's changes, or the working tree's when [commit] is null; [file] narrows it to one file.
   Future<GitDiff> gitDiff(String path, {String? commit, String? file}) async => GitDiff.fromJson(
     asJson(await request('git/diff', {'path': path, 'commit': ?commit, 'file': ?file}), 'result'),
+  );
+
+  // ------------------------------------------------------------------ files
+
+  Future<FileListing> filesList([String? path]) async =>
+      FileListing.fromJson(asJson(await request('files/list', {'path': ?path}), 'result'));
+
+  Future<FileStat> filesStat(String path) async =>
+      FileStat.fromJson(asJson(await request('files/stat', {'path': path}), 'result'));
+
+  Future<FileReadResult> filesRead(String path) async =>
+      FileReadResult.fromJson(asJson(await request('files/read', {'path': path}), 'result'));
+
+  Future<FileSearchResult> filesSearch(
+    String path,
+    String query, {
+    FileSearchScope scope = FileSearchScope.name,
+    bool caseSensitive = false,
+  }) async => FileSearchResult.fromJson(
+    asJson(
+      await request('files/search', {
+        'path': path,
+        'query': query,
+        'in': scope.wireValue,
+        'caseSensitive': caseSensitive,
+      }),
+      'result',
+    ),
+  );
+
+  Future<FileDownloadChunk> filesDownload(
+    String path, {
+    required int offset,
+    int? length,
+    String? version,
+  }) async => FileDownloadChunk.fromJson(
+    asJson(
+      await request('files/download', {
+        'path': path,
+        'offset': offset,
+        'length': ?length,
+        'version': ?version,
+      }),
+      'result',
+    ),
+  );
+
+  /// Saves LF-only [text]; pass `baseVersion: null` to require creating a new file.
+  Future<FileWriteResult> filesWrite({
+    required String path,
+    required String text,
+    required String encoding,
+    required String eol,
+    required String? baseVersion,
+  }) async => FileWriteResult.fromJson(
+    asJson(
+      await request('files/write', {
+        'path': path,
+        'text': text,
+        'encoding': encoding,
+        'eol': eol,
+        'baseVersion': baseVersion,
+      }),
+      'result',
+    ),
+  );
+
+  Future<String> filesCreateFolder(String path) async =>
+      reqString(asJson(await request('files/create_folder', {'path': path}), 'result'), 'path');
+
+  Future<UploadBeginResult> filesUploadBegin({
+    required String path,
+    required int size,
+    required String? baseVersion,
+  }) async => UploadBeginResult.fromJson(
+    asJson(
+      await request('files/upload_begin', {
+        'path': path,
+        'size': size,
+        'baseVersion': baseVersion,
+      }),
+      'result',
+    ),
+  );
+
+  Future<UploadChunkResult> filesUploadChunk({
+    required String uploadId,
+    required int offset,
+    required String data,
+  }) async => UploadChunkResult.fromJson(
+    asJson(
+      await request('files/upload_chunk', {
+        'uploadId': uploadId,
+        'offset': offset,
+        'data': data,
+      }),
+      'result',
+    ),
+  );
+
+  Future<FileWriteResult> filesUploadCommit({
+    required String uploadId,
+    required String sha256,
+  }) async => FileWriteResult.fromJson(
+    asJson(
+      await request('files/upload_commit', {
+        'uploadId': uploadId,
+        'sha256': sha256,
+      }),
+      'result',
+    ),
+  );
+
+  Future<void> filesUploadAbort(String uploadId) =>
+      request('files/upload_abort', {'uploadId': uploadId});
+
+  Future<FileDeleteResult> filesDelete({
+    required String path,
+    String? version,
+    int? items,
+  }) async => FileDeleteResult.fromJson(
+    asJson(
+      await request('files/delete', {
+        'path': path,
+        'version': ?version,
+        'items': ?items,
+      }),
+      'result',
+    ),
   );
 
   /// Resolves when the turn ends (ACP). The same outcome also arrives as a

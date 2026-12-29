@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../protocol/bridge_client.dart';
+import '../protocol/file_models.dart';
 import '../protocol/git_models.dart';
 import '../protocol/models.dart';
 import '../protocol/pairing.dart';
@@ -43,6 +44,7 @@ class BridgeState {
     this.ides = const [],
     this.permissionTimeout = const Duration(minutes: 10),
     this.bridgeVersion = '',
+    this.features = BridgeFeatures.defaults,
   });
 
   final Map<String, SessionInfo> sessions;
@@ -56,6 +58,7 @@ class BridgeState {
   final List<IdeInfo> ides;
   final Duration permissionTimeout;
   final String bridgeVersion;
+  final BridgeFeatures features;
 
   /// Newest first.
   List<SessionInfo> get sessionList {
@@ -97,6 +100,7 @@ class BridgeState {
     List<IdeInfo>? ides,
     Duration? permissionTimeout,
     String? bridgeVersion,
+    BridgeFeatures? features,
   }) => BridgeState(
     sessions: sessions ?? this.sessions,
     timelines: timelines ?? this.timelines,
@@ -105,6 +109,7 @@ class BridgeState {
     ides: ides ?? this.ides,
     permissionTimeout: permissionTimeout ?? this.permissionTimeout,
     bridgeVersion: bridgeVersion ?? this.bridgeVersion,
+    features: features ?? this.features,
   );
 }
 
@@ -156,6 +161,8 @@ class BridgeStore extends Notifier<BridgeState> {
         );
       case BridgeHistoryReset():
         state = state.copyWith(timelines: {}, approvals: {});
+      case FeaturesChanged(:final features):
+        state = state.copyWith(features: features);
     }
   }
 
@@ -166,6 +173,7 @@ class BridgeStore extends Notifier<BridgeState> {
       ides: result.ides,
       permissionTimeout: result.permissionTimeout,
       bridgeVersion: result.bridgeVersion,
+      features: result.features,
       timelines: result.replayTruncated
           // Missed more events than the replay holds: reload what is on screen.
           ? {for (final entry in state.timelines.entries) entry.key: entry.value.withHistoryLoaded(false)}
@@ -299,6 +307,67 @@ class BridgeStore extends Notifier<BridgeState> {
 
   Future<GitDiff> gitDiff(String path, {String? commit, String? file}) =>
       _client.gitDiff(path, commit: commit, file: file);
+
+  Future<FileListing> filesList([String? path]) => _client.filesList(path);
+
+  Future<FileStat> filesStat(String path) => _client.filesStat(path);
+
+  Future<FileReadResult> filesRead(String path) => _client.filesRead(path);
+
+  Future<FileSearchResult> filesSearch(
+    String path,
+    String query, {
+    FileSearchScope scope = FileSearchScope.name,
+    bool caseSensitive = false,
+  }) => _client.filesSearch(path, query, scope: scope, caseSensitive: caseSensitive);
+
+  Future<FileDownloadChunk> filesDownload(
+    String path, {
+    required int offset,
+    int? length,
+    String? version,
+  }) => _client.filesDownload(path, offset: offset, length: length, version: version);
+
+  Future<FileWriteResult> filesWrite({
+    required String path,
+    required String text,
+    required String encoding,
+    required String eol,
+    required String? baseVersion,
+  }) => _client.filesWrite(
+    path: path,
+    text: text,
+    encoding: encoding,
+    eol: eol,
+    baseVersion: baseVersion,
+  );
+
+  Future<String> filesCreateFolder(String path) => _client.filesCreateFolder(path);
+
+  Future<UploadBeginResult> filesUploadBegin({
+    required String path,
+    required int size,
+    required String? baseVersion,
+  }) => _client.filesUploadBegin(path: path, size: size, baseVersion: baseVersion);
+
+  Future<UploadChunkResult> filesUploadChunk({
+    required String uploadId,
+    required int offset,
+    required String data,
+  }) => _client.filesUploadChunk(uploadId: uploadId, offset: offset, data: data);
+
+  Future<FileWriteResult> filesUploadCommit({
+    required String uploadId,
+    required String sha256,
+  }) => _client.filesUploadCommit(uploadId: uploadId, sha256: sha256);
+
+  Future<void> filesUploadAbort(String uploadId) => _client.filesUploadAbort(uploadId);
+
+  Future<FileDeleteResult> filesDelete({
+    required String path,
+    String? version,
+    int? items,
+  }) => _client.filesDelete(path: path, version: version, items: items);
 
   /// Sends a prompt. Completes when the turn ends; progress arrives as events.
   Future<PromptResult> prompt(String sessionId, String text) => _client.prompt(sessionId, text);
