@@ -236,11 +236,14 @@ aralığına bakılarak yapılır. Sonraki sayfa için `skip` = şimdiye kadar a
   değişiklikleri (staged + unstaged) ve takip edilmeyen dosyalar (`status: "untracked"`).
 - `file` (isteğe bağlı): repo köküne göre göreli yol; yalnızca o dosya. Mutlak yol ya da
   repodan çıkan yol `-32602`. Git'e `:(literal)` pathspec olarak verilir.
-- `files[]`: `{path, oldPath, status, additions, deletions, binary, patch, truncated}`.
+- `files[]`: `{path, oldPath, status, additions, deletions, binary, patch, truncated,
+  blocked}`.
   `status`: `modified`, `added`, `deleted`, `renamed`, `untracked`. `patch` ilk `@@`
   satırından başlayan hunk metnidir. Dosya başına 2000 satır / 64.000 karakter, toplam
   600.000 karakter; aşan dosyanın `patch`'i kısaltılır (toplam aşılırsa `null`) ve
-  `truncated: true` olur. Sayılar her zaman tamdır.
+  `truncated: true` olur. Sayılar her zaman tamdır. Gizli dosyaların (`.env`, anahtar,
+  kimlik bilgisi) yalnızca adı gelir: `patch: null`, `blocked: "secret_file"`; diğerlerinde
+  `blocked` `null`'dır. Takip edilmeyen gizli dosyanın içeriği hiç okunmaz, sayıları 0'dır.
 
   ```json
   → {"jsonrpc": "2.0", "id": 5, "method": "folders/list", "params": {"path": "C:\\projeler"}}

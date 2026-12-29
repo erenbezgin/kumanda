@@ -10,6 +10,8 @@ Safety:
   ``--``;
 - nothing that can run repository-configured programs: no external diff, no
   textconv, no fsmonitor, no pager; no optional locks, no credential prompts;
+- files the rule engine calls secret (.env, keys, credentials) are listed by
+  name, but their content is never read or sent (``blocked: "secret_file"``);
 - output is capped (raw bytes, per file and in total) and marked truncated.
 
 All functions are blocking; the server calls them in a worker thread.
@@ -28,6 +30,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .config import PathNotAllowed, is_path_allowed, resolve_session_cwd
+from .rules import NEVER_SECRET, is_secret
 
 GIT_TIMEOUT_SECONDS = 20.0
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
@@ -253,7 +256,7 @@ def status(git: str, root: str) -> dict[str, Any]:
     files = info["files"]
     for entry in files[:MAX_STATUS_FILES]:
         added, deleted = counts.get(entry["path"], (0, 0))
-        if entry["kind"] == "untracked":
+        if entry["kind"] == "untracked" and not _is_hidden(entry["path"]):
             content = _read_untracked(root, entry["path"])
             added, deleted = (None, None) if content is None else (len(content.splitlines()), 0)
         entry["additions"], entry["deletions"] = added or 0, deleted or 0
@@ -432,12 +435,12 @@ def parse_patch(text: str) -> tuple[list[dict[str, Any]], bool]:
                 current["path"] = _unquote(line[len("rename to "):])
                 continue
             elif line.startswith("--- "):
-                name = line[4:]
+                name = line[4:].rstrip("\t")  # git ends names with spaces in them with a tab
                 if name != "/dev/null":
                     current["oldPath"] = _unquote(name)[2:] if _unquote(name).startswith("a/") else _unquote(name)
                 continue
             elif line.startswith("+++ "):
-                name = line[4:]
+                name = line[4:].rstrip("\t")  # git ends names with spaces in them with a tab
                 if name != "/dev/null":
                     current["path"] = _unquote(name)[2:] if _unquote(name).startswith("b/") else _unquote(name)
                 continue
@@ -464,6 +467,20 @@ def parse_patch(text: str) -> tuple[list[dict[str, Any]], bool]:
     return files, truncated_any
 
 
+def _is_hidden(*paths: str | None) -> bool:
+    """Whether a changed file's content must stay on the PC; unknown names count as secret."""
+    known = [p for p in paths if p]
+    return not known or any(is_secret(p) for p in known)
+
+
+def _hide_secrets(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for entry in files:
+        entry["blocked"] = NEVER_SECRET if _is_hidden(entry["path"], entry["oldPath"]) else None
+        if entry["blocked"]:
+            entry["patch"], entry["truncated"] = None, False
+    return files
+
+
 def _untracked_diffs(git: str, root: str, file: str | None) -> list[dict[str, Any]]:
     args = ["ls-files", "--others", "--exclude-standard", "-z", "--"]
     if file:
@@ -471,9 +488,11 @@ def _untracked_diffs(git: str, root: str, file: str | None) -> list[dict[str, An
     out, _ = run_git(git, args, root)
     entries = []
     for path in [p for p in _text(out).split("\0") if p][:MAX_UNTRACKED_DIFF_FILES]:
-        content = _read_untracked(root, path)
+        hidden = _is_hidden(path)
+        content = None if hidden else _read_untracked(root, path)
         entry: dict[str, Any] = {"path": path, "oldPath": None, "status": "untracked", "additions": 0,
-                                 "deletions": 0, "binary": content is None, "patch": None, "truncated": False}
+                                 "deletions": 0, "binary": content is None and not hidden, "patch": None,
+                                 "truncated": False}
         if content is not None:
             lines = content.splitlines()
             entry["additions"] = len(lines)
@@ -507,6 +526,6 @@ def diff(git: str, root: str, *, commit: object = None, file: object = None) -> 
         out, raw_truncated = run_git(git, ["diff", *common, base, "--", *pathspec], root)
         files, truncated = parse_patch(_text(out))
         files += _untracked_diffs(git, root, relative)
-    result["files"] = files
+    result["files"] = _hide_secrets(files)
     result["truncated"] = truncated or raw_truncated
     return result

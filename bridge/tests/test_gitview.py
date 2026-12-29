@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -214,3 +215,50 @@ def test_parse_status_handles_renames_and_conflicts():
                                 "kind": "renamed"}
     assert info["files"][1]["kind"] == "conflicted" and info["files"][1]["path"] == "çakışma.txt"
     assert info["files"][2]["kind"] == "untracked"
+
+
+def test_secret_files_are_listed_without_their_content(repo):
+    root = Path(repo[1])
+    (root / "my dir").mkdir()
+    (root / ".env").write_text("KEY=tracked-old\n", encoding="utf-8")
+    (root / "my dir" / "id_rsa").write_text("spaced-secret\n", encoding="utf-8")
+    git(root, "add", "-A", "-f")
+    git(root, "commit", "-m", "secrets")
+    (root / ".env").write_text("KEY=tracked-new\n", encoding="utf-8")
+    (root / ".env.local").write_text("KEY=untracked\n", encoding="utf-8")
+    (root / "plain.txt").write_text("visible\n", encoding="utf-8")
+    exe = gitview.find_git()
+
+    work = gitview.diff(exe, str(root))
+    single = gitview.diff(exe, str(root), file=".env")
+    commit = gitview.diff(exe, str(root), commit=gitview.log(exe, str(root))["commits"][0]["hash"])
+
+    for result, names in ((work, {".env", ".env.local"}), (single, {".env"}), (commit, {".env", "my dir/id_rsa"})):
+        hidden = {f["path"] for f in result["files"] if f["blocked"] == "secret_file"}
+        assert hidden == names
+        for secret in ("tracked-old", "tracked-new", "KEY=", "spaced-secret"):
+            assert secret not in repr(result["files"])
+    assert "visible" in next(f for f in work["files"] if f["path"] == "plain.txt")["patch"]
+
+
+def test_renaming_a_secret_file_does_not_reveal_it(repo):
+    root = Path(repo[1])
+    (root / ".env").write_text("".join(f"KEY{i}=secret\n" for i in range(20)), encoding="utf-8")
+    git(root, "add", "-A", "-f")
+    git(root, "commit", "-m", "env")
+    git(root, "mv", ".env", "notes.txt")
+    with open(root / "notes.txt", "a", encoding="utf-8") as f:
+        f.write("KEY99=secret\n")
+    files = gitview.diff(gitview.find_git(), str(root))["files"]
+    assert "KEY" not in repr(files)
+    assert files and all(f["blocked"] for f in files)
+
+
+def test_status_does_not_read_untracked_secret_files(repo, monkeypatch):
+    root = Path(repo[1])
+    (root / ".env").write_text("KEY=1\n", encoding="utf-8")
+    read = []
+    monkeypatch.setattr(gitview, "_read_untracked", lambda _root, path: read.append(path))
+    entry = next(f for f in gitview.status(GIT, str(root))["files"] if f["path"] == ".env")
+    assert read == []
+    assert (entry["additions"], entry["binary"]) == (0, False)
