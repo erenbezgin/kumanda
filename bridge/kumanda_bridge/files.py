@@ -1,27 +1,37 @@
-"""Blocking file operations (read side) and file-domain exception types.
+"""Blocking file operations (read and write sides) and file-domain exception types.
 
-Every disk access is validated through ``filepolicy.open_checked`` and reads
-bytes/metadata from the checked handle itself. Server handlers call these
-functions in worker threads via ``asyncio.to_thread``.
+Every disk access is validated through ``filepolicy.open_checked`` (and pinned
+parents + re-judged handles on writes). Server handlers call these functions in
+worker threads via ``asyncio.to_thread`` and enforce the ``files_write`` switch.
 """
 
 from __future__ import annotations
 
 import base64
+import binascii
 import errno
 import hashlib
 import locale
+import logging
 import os
+import secrets
+import stat as stat_mod
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from . import filepolicy
 from . import winfs
 from .config import PathNotAllowed
 from .filepolicy import BLOCKED_OUTSIDE, Blocked, FileContext
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------- error codes
 
@@ -37,9 +47,16 @@ ERR_FILE_FAILED = -32014
 
 MAX_LIST_ENTRIES = 2000
 MAX_STAT_ITEMS = 2001
+MAX_DELETE_ITEMS = 2000
+MAX_UPLOADS_PER_CONNECTION = 2
 MAX_EDIT_BYTES = filepolicy.DEFAULT_MAX_EDIT_BYTES
 DEFAULT_MAX_TRANSFER_BYTES = filepolicy.DEFAULT_MAX_TRANSFER_BYTES
 DEFAULT_CHUNK_BYTES = filepolicy.DEFAULT_CHUNK_BYTES
+
+_STREAM_CHUNK_BYTES = 65_536
+_LONG_PATH_THRESHOLD = 248
+_TEMP_PREFIX = ".kumanda-"
+_UPLOAD_FILE_PREFIX = "up_"
 
 SEARCH_MAX_MATCHES = 200
 SEARCH_MAX_FILES = 20_000
@@ -696,3 +713,1103 @@ def search(
     if reason is not None:
         result["reason"] = reason
     return result
+
+
+# ----------------------------------------------------------- write helpers
+
+
+def _fs_path(path: str | os.PathLike[str]) -> str:
+    """Add the Win32 extended-length prefix only when needed for long paths."""
+    text = os.fspath(path)
+    if os.name == "nt" and len(text) >= _LONG_PATH_THRESHOLD and not text.startswith("\\\\?\\"):
+        return "\\\\?\\" + text.replace("/", "\\")
+    return text
+
+
+def _unlink_quiet(path: str | os.PathLike[str]) -> None:
+    """Remove a temporary, backup or staging file, ignoring missing files."""
+    try:
+        os.unlink(_fs_path(path))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("Geçici dosya silinemedi: %s (%s)", os.fspath(path), e)
+
+
+def _check_lexical_root(path: object, ctx: FileContext) -> str:
+    """Validate path syntax and lexical root containment with zero disk I/O."""
+    checked_path = filepolicy.check_syntax(path)
+    if not ctx.roots:
+        raise PathNotAllowed("İzinli klasör (allowed_roots) tanımlı değil")
+    if not (
+        filepolicy.is_inside_roots(checked_path, ctx.roots)
+        or filepolicy.is_inside_roots(checked_path, ctx.resolved_roots)
+    ):
+        raise PathNotAllowed("Yol izinli klasörlerin dışında")
+    return checked_path
+
+
+def _open_write_checked(
+    path: object,
+    ctx: FileContext,
+    *,
+    access: int = winfs.FILE_READ_ATTRIBUTES,
+) -> filepolicy.CheckedFile:
+    try:
+        return filepolicy.open_checked(path, ctx, write=True, access=access)
+    except (PathNotAllowed, Blocked):
+        raise
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+
+@contextmanager
+def _pin_and_judge(
+    parent_path: str,
+    ctx: FileContext,
+    *,
+    write: bool = True,
+    missing_as_gone: bool = False,
+) -> Iterator[tuple[winfs.Handle, str]]:
+    """Pin ``parent_path`` against rename/swap and re-judge the pin's own final path."""
+    try:
+        pin = winfs.pin_folder(parent_path)
+    except (PathNotAllowed, Blocked, FileError):
+        raise
+    except FileNotFoundError as e:
+        raise (FileChanged("gone") if missing_as_gone else FileNotFound()) from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    try:
+        try:
+            pinned_final = winfs.final_path(pin)
+        except winfs.NonLocalFinalPath as e:
+            raise PathNotAllowed("Ağ paylaşımı veya sürücü harfi olmayan yol engellendi") from e
+        except OSError as e:
+            raise _map_os_error(e) from e
+        filepolicy.judge(pinned_final, ctx.resolved_roots, ctx.protected, write=write)
+        yield pin, pinned_final
+    finally:
+        pin.close()
+
+
+def _temp_name(parent: str, suffix: str) -> str:
+    return os.path.join(parent, f"{_TEMP_PREFIX}{secrets.token_hex(12)}{suffix}")
+
+
+def _choose_backup_path(parent: str) -> str:
+    for _ in range(8):
+        candidate = _temp_name(parent, ".bak")
+        if not os.path.lexists(_fs_path(candidate)):
+            return candidate
+    return _temp_name(parent, ".bak")
+
+
+def _validate_write_data(data: object, max_bytes: int) -> bytes | Path:
+    if isinstance(data, (bytes, bytearray)):
+        raw = bytes(data)
+        if len(raw) > max_bytes:
+            raise FileTooLarge(len(raw), max_bytes)
+        return raw
+    if isinstance(data, Path):
+        try:
+            st = os.stat(_fs_path(data))
+        except OSError as e:
+            raise _map_os_error(e) from e
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise FileOperationFailed("io", "Kaynak dosya okunamadı")
+        if st.st_size > max_bytes:
+            raise FileTooLarge(st.st_size, max_bytes)
+        return data
+    raise ValueError("data bytes veya Path olmalı")
+
+
+def _write_temp_file(parent: str, data: bytes | Path, max_bytes: int) -> tuple[str, int, str]:
+    """Create a ``CREATE_NEW`` temp file in ``parent``, stream ``data``, flush and close.
+
+    Returns ``(temp_path, size_bytes, "h:<sha256>")``. Always closes the handle
+    and deletes the temp file on any error.
+    """
+    handle: winfs.Handle | None = None
+    temp_path = ""
+    for _ in range(8):
+        candidate = _temp_name(parent, ".tmp")
+        try:
+            handle = winfs.open_handle(
+                candidate,
+                winfs.GENERIC_WRITE,
+                0,
+                winfs.CREATE_NEW,
+                winfs.FILE_FLAG_SEQUENTIAL_SCAN,
+            )
+            temp_path = candidate
+            break
+        except FileExistsError:
+            continue
+        except OSError as e:
+            if getattr(e, "winerror", None) in (80, winfs.ERROR_ALREADY_EXISTS):
+                continue
+            raise _map_os_error(e) from e
+    if handle is None:
+        raise FileOperationFailed("io", "Geçici dosya oluşturulamadı")
+
+    hasher = hashlib.sha256()
+    written = 0
+    try:
+        try:
+            if isinstance(data, (bytes, bytearray)):
+                raw = bytes(data)
+                if len(raw) > max_bytes:
+                    raise FileTooLarge(len(raw), max_bytes)
+                if raw:
+                    handle.write(raw)
+                    hasher.update(raw)
+                    written = len(raw)
+            else:
+                with open(_fs_path(data), "rb") as src:
+                    while True:
+                        chunk = src.read(_STREAM_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise FileTooLarge(written, max_bytes)
+                        handle.write(chunk)
+                        hasher.update(chunk)
+            handle.flush()
+        finally:
+            handle.close()
+    except FileError:
+        _unlink_quiet(temp_path)
+        raise
+    except OSError as e:
+        _unlink_quiet(temp_path)
+        raise _map_os_error(e) from e
+    except BaseException:
+        _unlink_quiet(temp_path)
+        raise
+
+    return temp_path, written, f"h:{hasher.hexdigest()}"
+
+
+def _hash_handle(handle: winfs.Handle) -> str:
+    """Stream-hash an open handle from byte 0 without loading the file into memory."""
+    handle.seek(0)
+    hasher = hashlib.sha256()
+    while True:
+        chunk = handle.read(_STREAM_CHUNK_BYTES)
+        if not chunk:
+            break
+        hasher.update(chunk)
+    return f"h:{hasher.hexdigest()}"
+
+
+def _compute_handle_version(handle: winfs.Handle, info: winfs.FileInfo, expected_version: str) -> str:
+    """Recompute whichever version kind (``s:`` or ``h:``) the caller supplied."""
+    if expected_version.startswith("s:"):
+        return stat_version(info.size, info.mtime_ns)
+    return _hash_handle(handle)
+
+
+def _check_hard_links(final_path_str: str, info: winfs.FileInfo, ctx: FileContext, *, write: bool) -> None:
+    if not info.is_dir and info.n_links > 1:
+        for name in winfs.link_names(final_path_str):
+            try:
+                filepolicy.judge(name, ctx.resolved_roots, ctx.protected, write=write)
+            except (PathNotAllowed, Blocked) as e:
+                raise Blocked(filepolicy.BLOCKED_HARD_LINK) from e
+
+
+def _restore_after_partial_replace(target: str, backup_path: str) -> None:
+    """Restore ``target`` from ``backup_path`` after ReplaceFileW error 1176/1177."""
+    if not os.path.lexists(_fs_path(backup_path)):
+        return
+    try:
+        winfs.move_new(backup_path, target)
+    except OSError:
+        log.error(
+            "ReplaceFileW başarısız oldu ve yedek dosya geri yüklenemedi; korundu: %s",
+            backup_path,
+        )
+
+
+def _conflict_after_restore(target: str, base_version: str, ctx: FileContext) -> FileChanged:
+    """Build a -32010 conflict error carrying the restored file's current version when available."""
+    access = winfs.FILE_READ_ATTRIBUTES if base_version.startswith("s:") else winfs.GENERIC_READ
+    try:
+        with filepolicy.open_checked(target, ctx, write=True, access=access) as checked:
+            if not checked.is_dir:
+                info = winfs.file_info(checked.handle)
+                ver = _compute_handle_version(checked.handle, info, base_version)
+                return FileChanged(
+                    "changed",
+                    version=ver,
+                    size=info.size,
+                    modified_at=format_mtime(info.mtime_ns),
+                )
+    except Exception:
+        pass
+    return FileChanged("changed")
+
+
+def _exists_conflict(target: str, ctx: FileContext) -> FileChanged:
+    """Build a -32010 ``exists`` error, re-raising policy errors if a blocked/escaping entry appeared."""
+    try:
+        with filepolicy.open_checked(target, ctx, write=True, access=winfs.FILE_READ_ATTRIBUTES) as checked:
+            if not checked.is_dir:
+                return FileChanged(
+                    "exists",
+                    version=stat_version(checked.size, checked.mtime_ns),
+                    size=checked.size,
+                    modified_at=format_mtime(checked.mtime_ns),
+                )
+    except (PathNotAllowed, Blocked):
+        raise
+    except Exception:
+        pass
+    return FileChanged("exists")
+
+
+# ------------------------------------------------------------- write_bytes
+
+
+def _create_new_file(ctx: FileContext, checked_path: str, data: bytes | Path) -> dict[str, Any]:
+    if checked_path.endswith(("\\", "/")):
+        with _open_write_checked(checked_path, ctx, access=winfs.FILE_READ_ATTRIBUTES):
+            raise FileOperationFailed("io", "Klasör üzerine dosya yazılamaz")
+
+    # Verify policy and reject already-existing targets (including escaping links or hard links).
+    try:
+        with filepolicy.open_checked(
+            checked_path,
+            ctx,
+            write=True,
+            access=winfs.FILE_READ_ATTRIBUTES,
+        ) as existing:
+            if existing.is_dir:
+                raise FileChanged("exists")
+            raise FileChanged(
+                "exists",
+                version=stat_version(existing.size, existing.mtime_ns),
+                size=existing.size,
+                modified_at=format_mtime(existing.mtime_ns),
+            )
+    except (PathNotAllowed, Blocked, FileError):
+        raise
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    raw_parent, leaf = os.path.split(checked_path)
+    if not leaf:
+        raise FileOperationFailed("io", "Geçersiz dosya yolu")
+    if not (
+        filepolicy.is_inside_roots(raw_parent, ctx.roots)
+        or filepolicy.is_inside_roots(raw_parent, ctx.resolved_roots)
+    ):
+        raise FileOperationFailed("io", "Kök klasör üzerine dosya oluşturulamaz")
+
+    with _open_write_checked(raw_parent, ctx, access=winfs.FILE_READ_ATTRIBUTES) as parent_checked:
+        if not parent_checked.is_dir:
+            raise FileOperationFailed("io", "Üst yol bir klasör değil")
+        parent_final = parent_checked.final
+
+    temp_path: str | None = None
+    with _pin_and_judge(parent_final, ctx, write=True) as (_pin, pinned_parent):
+        target = os.path.join(pinned_parent, leaf)
+        filepolicy.judge(target, ctx.resolved_roots, ctx.protected, write=True)
+        temp_path, written_size, new_version = _write_temp_file(
+            pinned_parent,
+            data,
+            ctx.max_transfer_bytes,
+        )
+        try:
+            try:
+                winfs.move_new(temp_path, target)
+            except FileExistsError as e:
+                raise _exists_conflict(target, ctx) from e
+            except OSError as e:
+                if getattr(e, "winerror", None) == winfs.ERROR_ALREADY_EXISTS:
+                    raise _exists_conflict(target, ctx) from e
+                raise _map_os_error(e) from e
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                _unlink_quiet(temp_path)
+
+    return {"path": target, "size": written_size, "version": new_version}
+
+
+def _replace_existing_file(
+    ctx: FileContext,
+    checked_path: str,
+    data: bytes | Path,
+    base_version: str,
+) -> dict[str, Any]:
+    # Step 0: open_checked resolves links so a link's target is edited, not the link itself.
+    try:
+        with filepolicy.open_checked(
+            checked_path,
+            ctx,
+            write=True,
+            access=winfs.FILE_READ_ATTRIBUTES,
+        ) as initial:
+            if initial.is_dir:
+                raise FileOperationFailed("io", "Klasör üzerine dosya yazılamaz")
+            final_target = initial.final
+    except (PathNotAllowed, Blocked, FileError):
+        raise
+    except FileNotFoundError as e:
+        raise FileChanged("gone") from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    final_parent, leaf = os.path.split(final_target)
+    if not leaf:
+        raise FileOperationFailed("io", "Geçersiz dosya yolu")
+
+    temp_path: str | None = None
+    with _pin_and_judge(final_parent, ctx, write=True, missing_as_gone=True) as (_pin, pinned_parent):
+        target = os.path.join(pinned_parent, leaf)
+        filepolicy.judge(target, ctx.resolved_roots, ctx.protected, write=True)
+
+        # Step 1: create temp file with CREATE_NEW, write/stream, FlushFileBuffers, close.
+        temp_path, written_size, new_version = _write_temp_file(
+            pinned_parent,
+            data,
+            ctx.max_transfer_bytes,
+        )
+        try:
+            # Step 2: open target for reading with READ|DELETE sharing and NO WRITE.
+            try:
+                held = winfs.open_handle(
+                    target,
+                    winfs.GENERIC_READ,
+                    winfs.FILE_SHARE_READ | winfs.FILE_SHARE_DELETE,
+                    winfs.OPEN_EXISTING,
+                    winfs.FILE_FLAG_BACKUP_SEMANTICS | winfs.FILE_FLAG_SEQUENTIAL_SCAN,
+                )
+            except FileNotFoundError as e:
+                raise FileChanged("gone") from e
+            except OSError as e:
+                raise _map_os_error(e) from e
+
+            try:
+                # Step 3: re-judge the held handle, check hard links, compute & compare version.
+                try:
+                    held_final = winfs.final_path(held)
+                except winfs.NonLocalFinalPath as e:
+                    raise PathNotAllowed("Ağ paylaşımı veya sürücü harfi olmayan yol engellendi") from e
+                except OSError as e:
+                    raise _map_os_error(e) from e
+
+                filepolicy.judge(held_final, ctx.resolved_roots, ctx.protected, write=True)
+                if os.path.normcase(held_final) != os.path.normcase(target):
+                    raise FileChanged("changed")
+
+                try:
+                    info = winfs.file_info(held)
+                    if info.is_dir:
+                        raise FileOperationFailed("io", "Klasör üzerine dosya yazılamaz")
+                    _check_hard_links(held_final, info, ctx, write=True)
+                    current_version = _compute_handle_version(held, info, base_version)
+                except (PathNotAllowed, Blocked, FileError):
+                    raise
+                except OSError as e:
+                    raise _map_os_error(e) from e
+
+                if current_version != base_version:
+                    raise FileChanged(
+                        "changed",
+                        version=current_version,
+                        size=info.size,
+                        modified_at=format_mtime(info.mtime_ns),
+                    )
+
+                # Step 4: ReplaceFileW with backup while still holding the no-write handle.
+                backup_path = _choose_backup_path(pinned_parent)
+                try:
+                    winfs.replace_file(target, temp_path, backup_path)
+                except OSError as e:
+                    winerror = getattr(e, "winerror", None)
+                    is_ro = info.is_readonly
+                    if winerror == winfs.ERROR_ACCESS_DENIED and not is_ro:
+                        try:
+                            is_ro = winfs.file_info(held).is_readonly
+                        except OSError:
+                            pass
+                    held.close()
+                    if winerror in (
+                        winfs.ERROR_UNABLE_TO_MOVE_REPLACEMENT,
+                        winfs.ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+                    ):
+                        _restore_after_partial_replace(target, backup_path)
+                        raise FileOperationFailed("io") from e
+                    if winerror == winfs.ERROR_ACCESS_DENIED and is_ro:
+                        raise FileOperationFailed("read_only") from e
+                    if winerror in (winfs.ERROR_FILE_NOT_FOUND, winfs.ERROR_PATH_NOT_FOUND):
+                        raise FileChanged("gone") from e
+                    raise _map_os_error(e) from e
+
+                # temp_path was moved onto target by ReplaceFileW.
+                temp_path = None
+
+                # Step 5: identity check — the held handle must now follow backup_path.
+                try:
+                    post_final = winfs.final_path(held)
+                    matched = os.path.normcase(post_final) == os.path.normcase(backup_path)
+                except OSError:
+                    matched = False
+
+                held.close()
+
+                if not matched:
+                    # Target was swapped between step 3 and step 4: put backup_path back.
+                    try:
+                        winfs.replace_file(target, backup_path, None)
+                    except OSError as restore_err:
+                        log.error(
+                            "Dosya değişimi sonrası yedek geri yüklenemedi; korundu: %s",
+                            backup_path,
+                        )
+                        raise FileOperationFailed("io") from restore_err
+                    raise _conflict_after_restore(target, base_version, ctx)
+
+                # Step 6: delete the backup now that identity is confirmed and handle is closed.
+                _unlink_quiet(backup_path)
+                return {
+                    "path": target,
+                    "size": written_size,
+                    "version": new_version,
+                }
+            finally:
+                held.close()
+        finally:
+            if temp_path is not None:
+                _unlink_quiet(temp_path)
+
+
+def write_bytes(
+    ctx: FileContext,
+    path: object,
+    data: bytes | Path,
+    base_version: str | None,
+) -> dict[str, Any]:
+    """Create or atomically replace ``path`` following TASARIM §4.2."""
+    checked_path = _check_lexical_root(path, ctx)
+    if base_version is not None and (not isinstance(base_version, str) or not base_version):
+        raise ValueError("baseVersion geçerli bir sürüm metni veya null olmalı")
+    validated_data = _validate_write_data(data, ctx.max_transfer_bytes)
+
+    if base_version is None:
+        return _create_new_file(ctx, checked_path, validated_data)
+    return _replace_existing_file(ctx, checked_path, validated_data, base_version)
+
+
+# -------------------------------------------------------------- write_text
+
+
+def write_text(
+    ctx: FileContext,
+    path: object,
+    text: str,
+    encoding: str,
+    eol: str,
+    base_version: str | None,
+) -> dict[str, Any]:
+    """Encode LF-only ``text`` and write it via :func:`write_bytes` within ``ctx.max_edit_bytes``."""
+    _check_lexical_root(path, ctx)
+    from . import textcodec
+
+    try:
+        raw = textcodec.encode(text, encoding, eol)
+    except textcodec.EncodingError as e:
+        raise FileOperationFailed("encoding") from e
+
+    if len(raw) > ctx.max_edit_bytes:
+        raise FileTooLarge(len(raw), ctx.max_edit_bytes)
+
+    return write_bytes(ctx, path, raw, base_version)
+
+
+# ----------------------------------------------------------- create_folder
+
+
+def create_folder(ctx: FileContext, path: object) -> dict[str, Any]:
+    """Create one directory level under a pinned parent."""
+    checked_path = _check_lexical_root(path, ctx)
+    clean = checked_path[:-1] if len(checked_path) > 3 and checked_path[-1] in ("\\", "/") else checked_path
+
+    # Judge target policy and reject already-existing entries before pinning.
+    try:
+        with filepolicy.open_checked(
+            clean,
+            ctx,
+            write=True,
+            access=winfs.FILE_READ_ATTRIBUTES,
+        ):
+            raise FileChanged("exists")
+    except (PathNotAllowed, Blocked, FileError):
+        raise
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    raw_parent, leaf = os.path.split(clean)
+    if not leaf:
+        raise FileChanged("exists")
+    if not (
+        filepolicy.is_inside_roots(raw_parent, ctx.roots)
+        or filepolicy.is_inside_roots(raw_parent, ctx.resolved_roots)
+    ):
+        raise FileChanged("exists")
+
+    with _open_write_checked(raw_parent, ctx, access=winfs.FILE_READ_ATTRIBUTES) as parent_checked:
+        if not parent_checked.is_dir:
+            raise FileOperationFailed("io", "Üst yol bir klasör değil")
+        parent_final = parent_checked.final
+
+    with _pin_and_judge(parent_final, ctx, write=True) as (_pin, pinned_parent):
+        target = os.path.join(pinned_parent, leaf)
+        filepolicy.judge(target, ctx.resolved_roots, ctx.protected, write=True)
+        try:
+            winfs.create_dir(target)
+        except FileExistsError as e:
+            raise FileChanged("exists") from e
+        except OSError as e:
+            if getattr(e, "winerror", None) == winfs.ERROR_ALREADY_EXISTS:
+                raise FileChanged("exists") from e
+            raise _map_os_error(e) from e
+
+    return {"path": target}
+
+
+# ------------------------------------------------------------------ delete
+
+
+def _is_lstat_link(st: os.stat_result) -> bool:
+    return stat_mod.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_REPARSE_TAGS
+
+
+def _inspect_folder_for_delete(folder: str, ctx: FileContext) -> tuple[int, int]:
+    """Walk ``folder`` without following links; refuse secrets, .git, protected paths, links or >2000 items.
+
+    Returns ``(item_count, total_size_bytes)``.
+    """
+    item_count = 0
+    total_size = 0
+    stack = [folder]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(_fs_path(current)) as it:
+                entries = list(it)
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+        for entry in entries:
+            item_count += 1
+            child_path = os.path.join(current, entry.name)
+            filepolicy.judge(child_path, ctx.resolved_roots, ctx.protected, write=True)
+            try:
+                lstat = entry.stat(follow_symlinks=False)
+            except OSError as e:
+                raise _map_os_error(e) from e
+            if _entry_is_link(entry, lstat) or _is_lstat_link(lstat):
+                raise FileOperationFailed("io", "Bağlantı içeren klasör silinemez")
+            if item_count > MAX_DELETE_ITEMS:
+                raise FileOperationFailed("io", f"{MAX_DELETE_ITEMS}'den fazla öğe içeren klasör silinemez")
+            attrs = getattr(lstat, "st_file_attributes", 0)
+            if bool(attrs & winfs.FILE_ATTRIBUTE_DIRECTORY):
+                stack.append(child_path)
+            else:
+                total_size += int(lstat.st_size)
+    return item_count, total_size
+
+
+def _verify_file_for_delete(target: str, expected_version: str, ctx: FileContext) -> int:
+    """Re-judge ``target`` under a no-write handle, compare version, close and return byte size."""
+    try:
+        held = winfs.open_handle(
+            target,
+            winfs.GENERIC_READ,
+            winfs.FILE_SHARE_READ | winfs.FILE_SHARE_DELETE,
+            winfs.OPEN_EXISTING,
+            winfs.FILE_FLAG_BACKUP_SEMANTICS | winfs.FILE_FLAG_SEQUENTIAL_SCAN,
+        )
+    except FileNotFoundError as e:
+        raise FileNotFound() from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    with held:
+        try:
+            held_final = winfs.final_path(held)
+        except winfs.NonLocalFinalPath as e:
+            raise PathNotAllowed("Ağ paylaşımı veya sürücü harfi olmayan yol engellendi") from e
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+        filepolicy.judge(held_final, ctx.resolved_roots, ctx.protected, write=True)
+        if os.path.normcase(held_final) != os.path.normcase(target):
+            raise FileChanged("changed")
+
+        try:
+            info = winfs.file_info(held)
+            if info.is_dir:
+                raise FileChanged("changed")
+            _check_hard_links(held_final, info, ctx, write=True)
+            current_version = _compute_handle_version(held, info, expected_version)
+        except (PathNotAllowed, Blocked, FileError):
+            raise
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+        if current_version != expected_version:
+            raise FileChanged(
+                "changed",
+                version=current_version,
+                size=info.size,
+                modified_at=format_mtime(info.mtime_ns),
+            )
+        return info.size
+
+
+def _verify_dir_handle_for_delete(target: str, ctx: FileContext) -> None:
+    """Verify via handle that ``target`` is still an allowed directory at the pinned path."""
+    try:
+        held = winfs.open_handle(
+            target,
+            winfs.FILE_READ_ATTRIBUTES,
+            winfs.FILE_SHARE_ALL,
+            winfs.OPEN_EXISTING,
+            winfs.FILE_FLAG_BACKUP_SEMANTICS,
+        )
+    except FileNotFoundError as e:
+        raise FileNotFound() from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    with held:
+        try:
+            held_final = winfs.final_path(held)
+        except winfs.NonLocalFinalPath as e:
+            raise PathNotAllowed("Ağ paylaşımı veya sürücü harfi olmayan yol engellendi") from e
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+        filepolicy.judge(held_final, ctx.resolved_roots, ctx.protected, write=True)
+        if os.path.normcase(held_final) != os.path.normcase(target):
+            raise FileChanged("changed")
+        try:
+            info = winfs.file_info(held)
+        except OSError as e:
+            raise _map_os_error(e) from e
+        if not info.is_dir:
+            raise FileChanged("changed")
+
+
+def delete(
+    ctx: FileContext,
+    path: object,
+    version: str | None = None,
+    items: int | None = None,
+) -> dict[str, Any]:
+    """Send a file or folder to the Recycle Bin; never falls back to permanent deletion."""
+    checked_path = _check_lexical_root(path, ctx)
+    clean = checked_path[:-1] if len(checked_path) > 3 and checked_path[-1] in ("\\", "/") else checked_path
+
+    # Judge through open_checked first so escaping links (-32001), secrets/.git/protected (-32011)
+    # and hard links are caught before anything else.
+    try:
+        with filepolicy.open_checked(
+            clean,
+            ctx,
+            write=True,
+            access=winfs.FILE_READ_ATTRIBUTES,
+        ) as initial:
+            final_target = initial.final
+            initial_is_dir = initial.is_dir
+    except (PathNotAllowed, Blocked):
+        raise
+    except FileNotFoundError as e:
+        # Broken link whose target lies inside allowed_roots: refuse as a link rather than missing.
+        try:
+            broken_st = os.lstat(_fs_path(clean))
+        except OSError:
+            raise FileNotFound() from e
+        if _is_lstat_link(broken_st):
+            raise FileOperationFailed("io", "Bağlantılar silinemez") from e
+        raise FileNotFound() from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+
+    # Refuse deleting any symlink or junction directly, even when its target stays inside roots.
+    try:
+        req_lstat = os.lstat(_fs_path(clean))
+    except FileNotFoundError as e:
+        raise FileNotFound() from e
+    except OSError as e:
+        raise _map_os_error(e) from e
+    if _is_lstat_link(req_lstat):
+        raise FileOperationFailed("io", "Bağlantılar silinemez")
+
+    # Refuse deleting any allowed root itself (or a drive root).
+    final_n = os.path.normcase(final_target)
+    root_norms = {os.path.normcase(r) for r in ctx.resolved_roots} | {
+        os.path.normcase(os.path.normpath(r)) for r in ctx.roots
+    }
+    final_parent, leaf = os.path.split(final_target)
+    if final_n in root_norms or not leaf or final_parent == final_target:
+        raise FileOperationFailed("access_denied", "İzinli kök klasör silinemez")
+    if not (
+        filepolicy.is_inside_roots(final_parent, ctx.roots)
+        or filepolicy.is_inside_roots(final_parent, ctx.resolved_roots)
+    ):
+        raise FileOperationFailed("access_denied", "İzinli kök klasör silinemez")
+
+    # Require version for files and item count for folders.
+    if initial_is_dir:
+        if not _is_int(items) or items < 0:
+            raise ValueError("Klasör silmek için negatif olmayan bir items değeri zorunludur")
+    else:
+        if not isinstance(version, str) or not version:
+            raise ValueError("Dosya silmek için version zorunludur")
+
+    # Pin parent, re-verify under the pin, close target handles, then recycle.
+    with _pin_and_judge(final_parent, ctx, write=True) as (_pin, pinned_parent):
+        target = os.path.join(pinned_parent, leaf)
+        filepolicy.judge(target, ctx.resolved_roots, ctx.protected, write=True)
+
+        try:
+            pinned_lstat = os.lstat(_fs_path(target))
+        except FileNotFoundError as e:
+            raise FileNotFound() from e
+        except OSError as e:
+            raise _map_os_error(e) from e
+        if _is_lstat_link(pinned_lstat):
+            raise FileOperationFailed("io", "Bağlantılar silinemez")
+
+        is_dir = bool(getattr(pinned_lstat, "st_file_attributes", 0) & winfs.FILE_ATTRIBUTE_DIRECTORY)
+        if not is_dir:
+            if not isinstance(version, str) or not version:
+                raise FileChanged("changed")
+            total_size = _verify_file_for_delete(target, version, ctx)
+        else:
+            if not _is_int(items) or items < 0:
+                raise FileChanged("changed")
+            _verify_dir_handle_for_delete(target, ctx)
+            actual_items, total_size = _inspect_folder_for_delete(target, ctx)
+            if actual_items != items:
+                raise FileChanged("changed")
+
+        try:
+            winfs.recycle(target, total_size)
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+    return {"recycled": True}
+
+
+# ----------------------------------------------------------------- Uploads
+
+
+@dataclass
+class _UploadSession:
+    upload_id: str
+    conn_id: str
+    path: str
+    declared_size: int
+    base_version: str | None
+    staged_path: Path
+    received: int = 0
+    hasher: Any = field(default_factory=hashlib.sha256)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    closed: bool = False
+
+
+class Uploads:
+    """Thread-safe, connection-bound staged file uploads committed via :func:`write_bytes`."""
+
+    def __init__(self, ctx: FileContext, staging_dir: Path) -> None:
+        self._ctx = ctx
+        self._staging_dir = Path(staging_dir)
+        self._lock = threading.Lock()
+        self._sessions: dict[str, _UploadSession] = {}
+        self._staging_dir.mkdir(parents=True, exist_ok=True)
+        self._purge_staging_dir()
+
+    def _purge_staging_dir(self) -> None:
+        """Remove leftover staged upload files from previous runs on startup."""
+        try:
+            with os.scandir(self._staging_dir) as it:
+                entries = list(it)
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.name.startswith(_UPLOAD_FILE_PREFIX):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            _unlink_quiet(entry.path)
+
+    def _check_begin_target(self, checked_path: str, base_version: str | None) -> None:
+        """Check target policy and optimistic-concurrency preconditions at upload begin."""
+        if base_version is None:
+            if checked_path.endswith(("\\", "/")):
+                with _open_write_checked(checked_path, self._ctx, access=winfs.FILE_READ_ATTRIBUTES):
+                    raise FileOperationFailed("io", "Klasör üzerine dosya yüklenemez")
+            try:
+                with filepolicy.open_checked(
+                    checked_path,
+                    self._ctx,
+                    write=True,
+                    access=winfs.FILE_READ_ATTRIBUTES,
+                ) as existing:
+                    if existing.is_dir:
+                        raise FileChanged("exists")
+                    raise FileChanged(
+                        "exists",
+                        version=stat_version(existing.size, existing.mtime_ns),
+                        size=existing.size,
+                        modified_at=format_mtime(existing.mtime_ns),
+                    )
+            except (PathNotAllowed, Blocked, FileError):
+                raise
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                raise _map_os_error(e) from e
+
+            raw_parent, leaf = os.path.split(checked_path)
+            if not leaf or not (
+                filepolicy.is_inside_roots(raw_parent, self._ctx.roots)
+                or filepolicy.is_inside_roots(raw_parent, self._ctx.resolved_roots)
+            ):
+                raise FileOperationFailed("io", "Geçersiz dosya yolu")
+            with _open_write_checked(raw_parent, self._ctx, access=winfs.FILE_READ_ATTRIBUTES) as parent_checked:
+                if not parent_checked.is_dir:
+                    raise FileOperationFailed("io", "Üst yol bir klasör değil")
+                candidate = os.path.join(parent_checked.final, leaf)
+            filepolicy.judge(candidate, self._ctx.resolved_roots, self._ctx.protected, write=True)
+            return
+
+        access = winfs.FILE_READ_ATTRIBUTES if base_version.startswith("s:") else winfs.GENERIC_READ
+        try:
+            with filepolicy.open_checked(checked_path, self._ctx, write=True, access=access) as checked:
+                if checked.is_dir:
+                    raise FileOperationFailed("io", "Klasör üzerine dosya yüklenemez")
+                info = winfs.file_info(checked.handle)
+                current_version = _compute_handle_version(checked.handle, info, base_version)
+                if current_version != base_version:
+                    raise FileChanged(
+                        "changed",
+                        version=current_version,
+                        size=info.size,
+                        modified_at=format_mtime(info.mtime_ns),
+                    )
+        except (PathNotAllowed, Blocked, FileError):
+            raise
+        except FileNotFoundError as e:
+            raise FileChanged("gone") from e
+        except OSError as e:
+            raise _map_os_error(e) from e
+
+    def begin(
+        self,
+        conn_id: str,
+        path: object,
+        size: object,
+        base_version: str | None = None,
+    ) -> dict[str, Any]:
+        """Begin a staged upload bound to ``conn_id`` (at most 2 concurrent per connection)."""
+        if not isinstance(conn_id, str) or not conn_id:
+            raise ValueError("conn_id boş olmayan bir metin olmalı")
+        checked_path = _check_lexical_root(path, self._ctx)
+        if not _is_int(size) or size < 0:
+            raise ValueError("size negatif olmayan bir tam sayı olmalı")
+        assert isinstance(size, int)
+        if base_version is not None and (not isinstance(base_version, str) or not base_version):
+            raise ValueError("baseVersion geçerli bir sürüm metni veya null olmalı")
+        if size > self._ctx.max_transfer_bytes:
+            raise FileTooLarge(size, self._ctx.max_transfer_bytes)
+
+        self._check_begin_target(checked_path, base_version)
+
+        with self._lock:
+            active_for_conn = sum(1 for s in self._sessions.values() if s.conn_id == conn_id)
+            if active_for_conn >= MAX_UPLOADS_PER_CONNECTION:
+                raise FileOperationFailed(
+                    "busy",
+                    f"Bu bağlantı için aynı anda en fazla {MAX_UPLOADS_PER_CONNECTION} yükleme yapılabilir",
+                )
+            upload_id = f"{_UPLOAD_FILE_PREFIX}{secrets.token_hex(16)}"
+            staged_path = self._staging_dir / upload_id
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            try:
+                self._staging_dir.mkdir(parents=True, exist_ok=True)
+                fd = os.open(_fs_path(staged_path), flags, 0o600)
+                os.close(fd)
+            except OSError as e:
+                raise _map_os_error(e) from e
+            self._sessions[upload_id] = _UploadSession(
+                upload_id=upload_id,
+                conn_id=conn_id,
+                path=checked_path,
+                declared_size=size,
+                base_version=base_version,
+                staged_path=staged_path,
+            )
+
+        return {"uploadId": upload_id, "chunkBytes": self._ctx.chunk_bytes}
+
+    def chunk(
+        self,
+        conn_id: str,
+        upload_id: object,
+        offset: object,
+        data_base64: object,
+    ) -> dict[str, Any]:
+        """Append one sequential base64-encoded chunk to an active upload."""
+        if not isinstance(conn_id, str) or not conn_id:
+            raise ValueError("conn_id boş olmayan bir metin olmalı")
+        if not isinstance(upload_id, str) or not upload_id:
+            raise ValueError("uploadId boş olmayan bir metin olmalı")
+        if not _is_int(offset):
+            raise ValueError("offset bir tam sayı olmalı")
+        assert isinstance(offset, int)
+        if not isinstance(data_base64, str):
+            raise ValueError("data bir base64 metni olmalı")
+        try:
+            raw = base64.b64decode(data_base64, validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise ValueError("data geçerli bir base64 metni değil") from e
+        if len(raw) > self._ctx.chunk_bytes:
+            raise ValueError(f"Parça boyutu en fazla {self._ctx.chunk_bytes} bayt olabilir")
+
+        with self._lock:
+            session = self._sessions.get(upload_id)
+            if session is None or session.conn_id != conn_id:
+                raise FileNotFound("Yükleme oturumu bulunamadı")
+
+        with session.lock:
+            if session.closed:
+                raise FileNotFound("Yükleme oturumu bulunamadı")
+            if offset < 0 or offset != session.received:
+                raise FileOperationFailed("bad_offset")
+            if session.received + len(raw) > session.declared_size:
+                raise FileOperationFailed("bad_offset", "Yüklenen veri bildirilen boyutu aşıyor")
+            if raw:
+                try:
+                    with open(_fs_path(session.staged_path), "r+b") as f:
+                        f.seek(session.received)
+                        try:
+                            f.write(raw)
+                        except OSError:
+                            try:
+                                f.truncate(session.received)
+                            except OSError:
+                                pass
+                            raise
+                except FileNotFoundError as e:
+                    raise FileNotFound("Yükleme oturumu bulunamadı") from e
+                except OSError as e:
+                    raise _map_os_error(e) from e
+                session.hasher.update(raw)
+                session.received += len(raw)
+            return {"received": session.received}
+
+    def commit(self, conn_id: str, upload_id: object, sha256: object) -> dict[str, Any]:
+        """Verify size and SHA-256, then stream the staged file into the target via :func:`write_bytes`."""
+        if not isinstance(conn_id, str) or not conn_id:
+            raise ValueError("conn_id boş olmayan bir metin olmalı")
+        if not isinstance(upload_id, str) or not upload_id:
+            raise ValueError("uploadId boş olmayan bir metin olmalı")
+        if not isinstance(sha256, str) or not sha256.strip():
+            raise ValueError("sha256 boş olmayan bir metin olmalı")
+        expected_hash = sha256.strip().lower()
+
+        with self._lock:
+            session = self._sessions.get(upload_id)
+            if session is None or session.conn_id != conn_id:
+                raise FileNotFound("Yükleme oturumu bulunamadı")
+
+        remove_session = False
+        try:
+            with session.lock:
+                if session.closed:
+                    raise FileNotFound("Yükleme oturumu bulunamadı")
+                if session.received != session.declared_size:
+                    raise FileOperationFailed(
+                        "bad_offset",
+                        "Yükleme tamamlanmadı: alınan boyut bildirilen boyutla eşleşmiyor",
+                    )
+                if session.hasher.hexdigest() != expected_hash:
+                    raise FileOperationFailed("bad_hash")
+                try:
+                    staged_size = os.stat(_fs_path(session.staged_path)).st_size
+                except FileNotFoundError as e:
+                    raise FileNotFound("Yükleme oturumu bulunamadı") from e
+                except OSError as e:
+                    raise _map_os_error(e) from e
+                if staged_size != session.declared_size:
+                    raise FileOperationFailed("io", "Geçici yükleme dosyası boyutu uyuşmuyor")
+
+                remove_session = True
+                try:
+                    result = write_bytes(
+                        self._ctx,
+                        session.path,
+                        session.staged_path,
+                        session.base_version,
+                    )
+                finally:
+                    session.closed = True
+                    _unlink_quiet(session.staged_path)
+        finally:
+            if remove_session:
+                with self._lock:
+                    self._sessions.pop(upload_id, None)
+
+        return result
+
+    def _close_sessions(self, sessions: list[_UploadSession]) -> None:
+        for session in sessions:
+            with session.lock:
+                session.closed = True
+                _unlink_quiet(session.staged_path)
+
+    def abort(self, conn_id: str, upload_id: object) -> dict[str, Any]:
+        """Abort and remove one upload belonging to ``conn_id`` (idempotent)."""
+        if not isinstance(conn_id, str) or not conn_id:
+            raise ValueError("conn_id boş olmayan bir metin olmalı")
+        if not isinstance(upload_id, str) or not upload_id:
+            return {}
+        with self._lock:
+            session = self._sessions.get(upload_id)
+            if session is None or session.conn_id != conn_id:
+                return {}
+            self._sessions.pop(upload_id, None)
+        self._close_sessions([session])
+        return {}
+
+    def drop_connection(self, conn_id: str) -> None:
+        """Abort and remove every active upload belonging to ``conn_id``."""
+        with self._lock:
+            dropped = [s for s in self._sessions.values() if s.conn_id == conn_id]
+            for s in dropped:
+                self._sessions.pop(s.upload_id, None)
+        self._close_sessions(dropped)
+
+    def drop_all(self) -> None:
+        """Abort and remove every active upload (switch-off, token rotation, shutdown)."""
+        with self._lock:
+            dropped = list(self._sessions.values())
+            self._sessions.clear()
+        self._close_sessions(dropped)
