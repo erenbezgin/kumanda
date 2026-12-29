@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
     private var fileTransferChannel: FileTransferChannel? = null
+    private var terminalKeyChannel: TerminalKeyChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,9 +39,12 @@ class MainActivity : FlutterActivity() {
         NotificationBridge.attach(channel)
         channel.setMethodCallHandler(::handleMethodCall)
         fileTransferChannel = FileTransferChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        terminalKeyChannel = TerminalKeyChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onDestroy() {
+        terminalKeyChannel?.dispose()
+        terminalKeyChannel = null
         fileTransferChannel?.dispose()
         fileTransferChannel = null
         methodChannel?.let {
