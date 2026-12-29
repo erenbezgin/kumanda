@@ -37,6 +37,21 @@ Flutter uygulaması:
   "Otomatik" rozetiyle, mod açıkken yine de sorulanlar kartta nedeniyle görünür.
 - **Bağlantı:** koparsa kendiliğinden yeniden bağlanır, kaldığı `seq`'ten devam eder,
   bekleyen onayları köprüden yeniden alır. Uygulama öne gelince hemen yeniden dener.
+- **Arka plan bildirimleri:** uygulama arka plandayken ya da ekran kilitliyken Android
+  ön plan servisi (foreground service) kalıcı, sessiz bir "Kumanda bağlı" /
+  "Bağlantı yok" bildirimiyle (**Durdur** düğmeli) bağlantıyı açık tutar. Yeni onay
+  isteğinde gizli bilgileri sansürleyip kısaltan yüksek öncelikli bildirim çıkar
+  (**Onayla** / **Reddet** düğmeli; dokununca ilgili onay kartını açar; onay
+  çözülünce otomatik kalkar). Tur bitince ya da hata olunca düşük öncelikli bildirim
+  gösterilir. **Ayarlar** ekranından bildirimler ve tur sonu bildirimleri
+  açılıp kapatılır, Android 13+ bildirim izni istenir ve pil optimizasyonundan muaf
+  tutma ayarlarına geçilir.
+- **Arka plan bildirimleri:** uygulama arka plandayken Android foreground service
+  (`Kumanda bağlı` / `Bağlantı yok` + **Durdur** düğmesi) bağlantıyı açık tutar.
+  Onay istekleri yüksek öncelikli bildirimle (**Onayla** / **Reddet** düğmeleriyle),
+  tur sonları ve hatalar düşük öncelikli bildirimle gelir; gizli dosyalar ve
+  komutlardaki anahtar/token bilgileri kısaltılıp maskelenir. Sağ üstteki **Ayarlar**
+  simgesinden bildirim tercihleri, Android 13+ izinleri ve pil optimizasyonu yönetilir.
 
 Protokol: [bridge/SCHEMA.md](../bridge/SCHEMA.md). Arayüz metinleri tek dosyada:
 [lib/l10n/strings.dart](lib/l10n/strings.dart).
@@ -160,6 +175,9 @@ flutter test
 | `test/widgets/session_options_test.dart` | Seçenek formu: CLI değiştirme, model ve effort, IDE |
 | `test/widgets/changes_view_test.dart` | Diff görüntüleyici, Değişiklikler sekmesi, repo olmayan klasör |
 | `test/widgets/approval_mode_test.dart` | Düzenleme önizlemeleri (Claude, Codex, agy), mod şeridi ve seçici, otomatik karar rozeti |
+| `test/notifications/notification_format_test.dart` | Bildirim başlık/gövde biçimlendirme, gizli dosya ve token/anahtar maskeleme, kısaltma |
+| `test/notifications/notification_controller_test.dart` | Foreground service durumu, onay tekrar engelleme, bildirim aksiyonları, tur bildirimleri, Durdur |
+| `test/widgets/settings_screen_test.dart` | Ayarlar ekranı: anahtarlar, Android 13+ bildirim izni ve pil optimizasyonu |
 
 ## Kod yapısı
 
@@ -167,6 +185,7 @@ flutter test
 lib/
   main.dart, app.dart     giriş, tema, eşleştirme ↔ oturumlar
   l10n/strings.dart       tüm arayüz metinleri (Türkçe)
+  notifications/          bildirim biçimlendirme, Android kanal köprüsü, arka plan denetleyicisi
   protocol/               UI'dan bağımsız protokol katmanı (saf Dart)
     jsonrpc.dart            JSON-RPC 2.0 çerçevesi, hata kodları
     models.dart             SCHEMA.md nesneleri
@@ -179,6 +198,7 @@ lib/
     bridge_store.dart       oturumlar, zaman çizelgeleri, bekleyen onaylar
     timeline.dart           olay → ekran öğesi dönüşümü
     pairing_storage.dart    flutter_secure_storage
+    notification_settings.dart  bildirim tercihleri (flutter_secure_storage)
     session_choices.dart    agent başına son CLI/model/effort ve IDE seçimi
   ui/                     ekranlar ve widget'lar
     git/                    Değişiklikler sekmesi, commit ve dosya diff ekranları
@@ -186,7 +206,8 @@ lib/
 
 ## Bilinen sınırlar (v0)
 
-- Uygulama arka plandayken bildirim yok; onaylar uygulama açılınca görünür.
+- Arka plan bildirimleri push (FCM) yerine Android foreground service ile çalışır;
+  Android'in uygulamayı kapatmaması için Ayarlar'dan pil optimizasyonu muafiyeti önerilir.
 - Claude'un yanıtları düz metin olarak gösterilir (Markdown işlenmez).
 - Aynı anda tek köprü ile eşleşilir.
 - Yerel adres `ws://` (şifresiz). USB/`adb reverse` dışında (örn. LAN IP'si) kullanmadan
