@@ -110,6 +110,12 @@ class TerminalTabState {
   int gapBytes;
   Timer? ackIdleTimer;
 
+  /// The size the view asked for last; sent again after attaching, because the
+  /// bridge takes sizes only from the connection the tab is attached to.
+  int? viewCols;
+  int? viewRows;
+  bool attached = false;
+
   void cancelAckTimer() {
     ackIdleTimer?.cancel();
     ackIdleTimer = null;
@@ -554,6 +560,7 @@ class TerminalController extends Notifier<TerminalState> {
       // From 0 for a tab not shown here yet, so the bridge reports what it dropped.
       final fromOffset = tab.hasReceivedOutput ? tab.lastEnd : 0;
       tab
+        ..attached = false
         ..cancelAckTimer()
         ..lastAckedOffset = tab.lastEnd;
       final attached = await _client.terminalAttach(
@@ -566,6 +573,10 @@ class TerminalController extends Notifier<TerminalState> {
         // Resize emulator silently without echoing a resize RPC; never overwrite
         // lastEnd here because output chunks from fromOffset arrive next.
         _resizeEmulatorSilently(target, attached.cols, attached.rows);
+        target.attached = true;
+        final cols = target.viewCols;
+        final rows = target.viewRows;
+        if (cols != null && rows != null) target.terminal.resize(cols, rows);
       }
     }
     if (!_disposed && gen == _lockGeneration) {
@@ -598,7 +609,7 @@ class TerminalController extends Notifier<TerminalState> {
         terminal: _createTerminal(result.terminalId, cols: result.cols, rows: result.rows),
         cols: result.cols,
         rows: result.rows,
-      );
+      )..attached = true;
       _tabs[tab.terminalId] = tab;
       state = state.copyWith(
         tabs: List.unmodifiable(_tabs.values),
@@ -740,11 +751,14 @@ class TerminalController extends Notifier<TerminalState> {
     if (tab == null || tab.exited) return;
     final clampedCols = clampTerminalCols(cols);
     final clampedRows = clampTerminalRows(rows);
+    tab
+      ..viewCols = clampedCols
+      ..viewRows = clampedRows;
     if (tab.cols == clampedCols && tab.rows == clampedRows) return;
     tab
       ..cols = clampedCols
       ..rows = clampedRows;
-    if (!_client.isConnected) return;
+    if (!_client.isConnected || !tab.attached) return;
     unawaited(
       _client
           .terminalResize(
@@ -768,7 +782,9 @@ class TerminalController extends Notifier<TerminalState> {
       case BridgeConnected(:final result):
         _features = result.features.terminal;
         for (final tab in _tabs.values) {
-          tab.cancelAckTimer();
+          tab
+            ..attached = false
+            ..cancelAckTimer();
         }
         state = state.copyWith(
           idleSeconds: _features.idleSeconds,

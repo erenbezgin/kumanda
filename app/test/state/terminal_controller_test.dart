@@ -204,6 +204,10 @@ void main() {
     });
     await settle();
 
+    // A size seen before attaching waits: the bridge would refuse it now.
+    state().activeTab!.terminal.resize(60, 30);
+    await settle();
+
     // Order step 4: terminal/attach with last received end.
     final attachReq = second.lastRequest('terminal/attach');
     expect(attachReq['params'], {'terminalId': 'term_1', 'fromOffset': 6});
@@ -212,8 +216,13 @@ void main() {
 
     expect(
       second.sent.map((m) => m['method']).toList(),
-      ['initialize', 'terminal/unlock', 'terminal/list', 'terminal/attach'],
+      ['initialize', 'terminal/unlock', 'terminal/list', 'terminal/attach', 'terminal/resize'],
     );
+    expect(second.lastRequest('terminal/resize')['params'], {
+      'terminalId': 'term_1',
+      'cols': 60,
+      'rows': 30,
+    });
     expect(fakeKey.signCalls, 1);
 
     // Duplicate chunk is skipped; continuation chunk is appended once.

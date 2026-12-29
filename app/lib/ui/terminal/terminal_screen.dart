@@ -20,6 +20,7 @@ import '../../state/terminal_settings.dart';
 import '../format.dart';
 import '../widgets/connection_banner.dart';
 import 'terminal_folder_picker.dart';
+import 'terminal_input.dart';
 import 'terminal_key_bar.dart';
 import 'terminal_pairing_view.dart';
 import 'terminal_quick_commands_sheet.dart';
@@ -37,6 +38,7 @@ class TerminalScreen extends ConsumerStatefulWidget {
 
 class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   final _terminalFocusNode = FocusNode();
+  final _inputKey = GlobalKey<TerminalInputState>();
 
   @override
   void initState() {
@@ -351,7 +353,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           tabs: termState.tabs,
           activeId: activeTab.terminalId,
           canAdd: canAddTab,
-          onSelect: controller.selectTab,
+          onSelect: (id) {
+            controller.selectTab(id);
+            _inputKey.currentState?.reset();
+          },
           onClose: _confirmCloseTab,
           onAdd: _openNewTab,
         ),
@@ -392,24 +397,39 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             ),
           ),
         Expanded(
-          child: TerminalView(
-            activeTab.terminal,
-            key: ValueKey(activeTab.terminalId),
-            theme: TerminalThemes.defaultTheme,
-            textStyle: const TerminalStyle(fontSize: 13),
-            deleteDetection: true,
-            autoResize: true,
-            autofocus: false,
+          child: TerminalInput(
+            key: _inputKey,
             focusNode: _terminalFocusNode,
-            padding: const EdgeInsets.all(6),
+            onText: activeTab.terminal.textInput,
+            onBackspace: () => activeTab.terminal.keyInput(TerminalKey.backspace),
+            onEnter: () => activeTab.terminal.keyInput(TerminalKey.enter),
+            child: TerminalView(
+              activeTab.terminal,
+              key: ValueKey(activeTab.terminalId),
+              theme: TerminalThemes.defaultTheme,
+              textStyle: const TerminalStyle(fontSize: 13),
+              // The soft keyboard goes through TerminalInput.
+              hardwareKeyboardOnly: true,
+              onTapUp: (_, _) => _inputKey.currentState?.showKeyboard(),
+              autoResize: true,
+              autofocus: false,
+              focusNode: _terminalFocusNode,
+              padding: const EdgeInsets.all(6),
+            ),
           ),
         ),
         TerminalKeyBar(
           ctrlSticky: termState.ctrlSticky,
           enabled: !activeTab.exited && connected,
           onToggleCtrl: controller.toggleCtrlSticky,
-          onKey: controller.sendSpecialKey,
-          onCtrlC: controller.sendCtrlC,
+          onKey: (key) {
+            controller.sendSpecialKey(key);
+            _inputKey.currentState?.reset();
+          },
+          onCtrlC: () {
+            controller.sendCtrlC();
+            _inputKey.currentState?.reset();
+          },
           onPaste: _paste,
           onQuickCommands: _openQuickCommands,
         ),
