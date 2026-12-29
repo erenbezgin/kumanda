@@ -10,7 +10,6 @@ import logging
 import os
 import signal
 import socket
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -152,24 +151,8 @@ def show_terminal_pairing(key: str, *, to_console: bool) -> None:
     print("Terminal anahtarı: kumanda-terminal:1:••••", flush=True)
 
 
-def _record_switch_audit(data_dir: Path, target: str, enabled: bool, *, new_key: bool | None = None) -> None:
-    from .store import Store
-
-    detail: dict[str, object] = {"switch": target, "enabled": enabled}
-    if new_key is not None:
-        detail["new_key"] = new_key
-    try:
-        store = Store(data_dir / "kumanda.db")
-        try:
-            store.add_audit("switch", "ok", connection="cli", detail=detail)
-        finally:
-            store.close()
-    except (OSError, sqlite3.Error) as e:
-        log.warning("Denetim kaydı yazılamadı: %s", e)
-
-
 def _switch(args: argparse.Namespace) -> int:
-    from . import switches
+    from . import switch_admin, switches
     from .config import ConfigError, load_config
 
     try:
@@ -204,14 +187,7 @@ def _switch(args: argparse.Namespace) -> int:
         return 2
 
     if state == "off":
-        current = switches.load(config.data_dir)
-        updated = (
-            dataclasses.replace(current, files_write=False)
-            if target == "files-write"
-            else dataclasses.replace(current, terminal=False)
-        )
-        switches.save(config.data_dir, updated)
-        _record_switch_audit(config.data_dir, target, False)
+        switch_admin.turn_off(config.data_dir, target, by="cli")
         print(f"{target}: kapalı", flush=True)
         return 0
 
@@ -228,22 +204,7 @@ def _switch(args: argparse.Namespace) -> int:
         )
         return 2
 
-    if target == "files-write":
-        print(
-            "UYARI: Telefondan dosya yazma ve silme açılacak.\n"
-            "İzinli klasörlerde dosya değiştirebilmek (ör. package.json, .vscode/tasks.json, "
-            "agent kancaları) o projede kod çalıştırmaya çok yakındır.",
-            flush=True,
-        )
-    else:
-        print(
-            "UYARI: Telefondan terminal açılacak.\n"
-            "Terminal klasör sınırı tanımaz. İzinli klasörler yalnızca başlangıç yerini belirler; "
-            "buradaki komutlar bilgisayarda sizin yapabildiğiniz her şeyi yapabilir: her dosyayı "
-            "okur, siler, program kurar. Bilgisayar kilitliyken de çalışır.",
-            flush=True,
-        )
-
+    print(f"UYARI: {switch_admin.WARNINGS[target]}", flush=True)
     try:
         answer = input("Devam etmek için 'evet' yazın: ")
     except (EOFError, KeyboardInterrupt):
@@ -253,17 +214,10 @@ def _switch(args: argparse.Namespace) -> int:
         print("İptal edildi; anahtar değiştirilmedi.", file=sys.stderr, flush=True)
         return 2
 
-    current = switches.load(config.data_dir)
-    if target == "files-write":
-        switches.save(config.data_dir, dataclasses.replace(current, files_write=True))
-        _record_switch_audit(config.data_dir, target, True)
-        print("files-write: açık", flush=True)
+    key, created = switch_admin.turn_on(config.data_dir, target, by="cli", new_key=args.new_key)
+    print(f"{target}: açık", flush=True)
+    if key is None:
         return 0
-
-    key, created = switches.load_or_create_terminal_key(config.data_dir, rotate=args.new_key)
-    switches.save(config.data_dir, dataclasses.replace(current, terminal=True))
-    _record_switch_audit(config.data_dir, target, True, new_key=created)
-    print("terminal: açık", flush=True)
     if created:
         print("Yeni terminal anahtarı oluşturuldu." if args.new_key else "Terminal anahtarı oluşturuldu.", flush=True)
     show_terminal_pairing(key, to_console=args.log_file is None)
