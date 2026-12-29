@@ -463,6 +463,7 @@ abstract final class S {
   static const diffTruncated = 'Diff büyük olduğu için kısaltıldı.';
   static const patchOmitted = 'Bu dosyanın içeriği diff çok büyük olduğu için gönderilmedi.';
   static const loadPatch = 'Dosyanın diff\'ini getir';
+  static const secretFileHidden = 'Gizli dosya (şifre ya da anahtar içerebilir); içerik telefona gönderilmez.';
   static const binaryFile = 'İkili dosya; içerik gösterilmiyor.';
   static const noTextChanges = 'Metin değişikliği yok (yalnızca ad ya da mod değişti).';
   static const workingTree = 'Çalışma ağacı';

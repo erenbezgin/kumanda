@@ -157,6 +157,7 @@ class GitDiffFile {
     this.binary = false,
     this.patch,
     this.truncated = false,
+    this.blocked,
   });
 
   factory GitDiffFile.fromJson(Json json) => GitDiffFile(
@@ -168,6 +169,7 @@ class GitDiffFile {
     binary: optBool(json, 'binary') ?? false,
     patch: optString(json, 'patch'),
     truncated: optBool(json, 'truncated') ?? false,
+    blocked: optString(json, 'blocked'),
   );
 
   final String path;
@@ -182,6 +184,9 @@ class GitDiffFile {
   /// Hunk text from the first `@@`; null when the bridge left it out (too large).
   final String? patch;
   final bool truncated;
+
+  /// Why the bridge withheld the content (`secret_file`), or null.
+  final String? blocked;
 }
 
 class GitDiff {

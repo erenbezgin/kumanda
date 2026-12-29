@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumanda/l10n/strings.dart';
 import 'package:kumanda/protocol/bridge_client.dart';
+import 'package:kumanda/protocol/git_models.dart';
 import 'package:kumanda/protocol/jsonrpc.dart';
 import 'package:kumanda/state/bridge_store.dart';
 import 'package:kumanda/state/pairing_storage.dart';
@@ -23,6 +24,16 @@ void main() {
     final removed = tester.widget<Container>(find.ancestor(of: find.textContaining('iki'), matching: find.byType(Container)).first);
     expect(added.color, isNot(removed.color));
     expect(added.color, isNot(Colors.transparent));
+  });
+
+  testWidgets('a secret file says why it has no content and offers no load button', (tester) async {
+    final file = GitDiffFile.fromJson({
+      'path': '.env', 'status': 'modified', 'patch': null, 'truncated': true, 'blocked': 'secret_file',
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DiffPlaceholder(file: file, onLoad: () {}))));
+    expect(find.text(S.secretFileHidden), findsOneWidget);
+    expect(find.text(S.noTextChanges), findsNothing);
+    expect(find.text(S.loadPatch), findsNothing);
   });
 
   group('changes tab', () {

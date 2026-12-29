@@ -146,7 +146,9 @@ class DiffPlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String text;
-    if (file.binary) {
+    if (file.blocked != null) {
+      text = S.secretFileHidden;
+    } else if (file.binary) {
       text = S.binaryFile;
     } else if (file.patch == null && file.truncated) {
       text = S.patchOmitted;
@@ -160,7 +162,7 @@ class DiffPlaceholder extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(text, textAlign: TextAlign.center),
-            if (onLoad != null && file.patch == null && file.truncated && !file.binary)
+            if (onLoad != null && file.blocked == null && file.patch == null && file.truncated && !file.binary)
               TextButton(onPressed: onLoad, child: const Text(S.loadPatch)),
           ],
         ),
