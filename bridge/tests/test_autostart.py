@@ -39,6 +39,10 @@ class FakeSchtasks:
             self.installed = True
             return CommandResult(0, "SUCCESS")
         if args[1] == "/Query":
+            if "/XML" in args:
+                if self.installed and self.xml is not None:
+                    return CommandResult(0, self.xml)
+                return CommandResult(1, "", "ERROR: not found")
             return CommandResult(0 if self.installed else 1, "", "" if self.installed else "ERROR: not found")
         if args[1] == "/Delete":
             self.installed = False
@@ -68,6 +72,10 @@ def test_install_writes_a_logon_task_without_a_window(venv, tmp_path):
     assert task.find("t:Principals/t:Principal/t:LogonType", NS).text == "InteractiveToken"
     assert task.find("t:Settings/t:ExecutionTimeLimit", NS).text == "PT0S"
     assert task.find("t:Settings/t:DisallowStartIfOnBatteries", NS).text == "false"
+    restart = task.find("t:Settings/t:RestartOnFailure", NS)
+    assert restart is not None
+    assert restart.find("t:Interval", NS).text == "PT1M"
+    assert restart.find("t:Count", NS).text == "10"
     exec_ = task.find("t:Actions/t:Exec", NS)
     assert exec_.find("t:Command", NS).text == str(venv / "pythonw.exe")
     assert exec_.find("t:Arguments", NS).text == \
@@ -126,6 +134,35 @@ def test_busy_port_has_a_clear_message():
             cli.bind("127.0.0.1", port)
 
 
+def test_query_task_parses_registered_xml_and_handles_missing_or_denied(venv):
+    fake = FakeSchtasks(installed=False)
+    assert autostart.query_task(run=fake) is None
+
+    autostart.install(["--tailscale"], workdir=r"C:\kumanda\bridge",
+                      python=str(venv / "python.exe"), user=r"PC\User", run=fake)
+    info = autostart.query_task(run=fake)
+    assert info is not None
+    assert info.name == autostart.TASK_NAME
+    assert info.command == str(venv / "pythonw.exe")
+    assert info.arguments == "-m kumanda_bridge --tailscale"
+    assert info.workdir == r"C:\kumanda\bridge"
+    assert info.enabled is True
+    assert info.restart_interval == "PT1M"
+    assert info.restart_count == 10
+
+    def denied(args, timeout):
+        return CommandResult(1, "", "ERROR: Access is denied.")
+
+    with pytest.raises(autostart.AutostartError, match="erişim engellendi"):
+        autostart.query_task(run=denied)
+
+    def timed_out(args, timeout):
+        return CommandResult(-1, "", "", timed_out=True)
+
+    with pytest.raises(autostart.AutostartError, match="çalıştırılamadı"):
+        autostart.query_task(run=timed_out)
+
+
 @windows_only
 def test_real_task_scheduler_round_trip():
     """Registers and removes a throwaway task, to be sure schtasks accepts the XML."""
@@ -137,6 +174,9 @@ def test_real_task_scheduler_round_trip():
         query = subprocess.run(["schtasks", "/Query", "/TN", name, "/XML"], capture_output=True, text=True,
                                errors="replace", check=True)
         assert "pythonw.exe" in query.stdout and "LogonTrigger" in query.stdout
+        assert "RestartOnFailure" in query.stdout
+        info = autostart.query_task(name)
+        assert info is not None and info.restart_interval == "PT1M" and info.restart_count == 10
     finally:
         removed = autostart.uninstall(name)
     assert removed and not autostart.is_installed(name)

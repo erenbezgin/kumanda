@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -23,6 +26,9 @@ from .tailscale import CommandResult, Runner, run_command
 
 TASK_NAME = "kumanda-bridge"
 LOGON_DELAY = "PT30S"  # let Tailscale and the network come up first
+RESTART_INTERVAL = "PT1M"
+RESTART_COUNT = 10
+TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 
 class AutostartError(RuntimeError):
@@ -87,6 +93,10 @@ def task_xml(*, user: str, command: str, arguments: str, workdir: str) -> str:
     <WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>{RESTART_INTERVAL}</Interval>
+      <Count>{RESTART_COUNT}</Count>
+    </RestartOnFailure>
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -134,6 +144,69 @@ def install(
 
 def is_installed(task_name: str = TASK_NAME, *, run: Runner = run_command) -> bool:
     return run(["schtasks", "/Query", "/TN", task_name], 30).returncode == 0
+
+
+@dataclass(frozen=True)
+class TaskInfo:
+    """Exec action and key settings parsed from ``schtasks /Query /XML``."""
+
+    name: str
+    command: str
+    arguments: str
+    workdir: str
+    enabled: bool = True
+    restart_interval: str = ""
+    restart_count: int | None = None
+
+
+def parse_task_xml(xml_text: str, *, name: str = TASK_NAME) -> TaskInfo:
+    """Extract command, arguments, working directory and settings from Task Scheduler XML."""
+    cleaned = re.sub(r"^\s*<\?xml[^?]*\?>\s*", "", xml_text.lstrip("\ufeff"))
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError as e:
+        raise AutostartError(f"Görev XML'i okunamadı: {e}") from e
+
+    def find_text(path: str) -> str:
+        node = root.find(path, TASK_NS)
+        if node is None:
+            node = root.find(path.replace("t:", ""))
+        return (node.text or "").strip() if node is not None else ""
+
+    command = find_text("t:Actions/t:Exec/t:Command")
+    arguments = find_text("t:Actions/t:Exec/t:Arguments")
+    workdir = find_text("t:Actions/t:Exec/t:WorkingDirectory")
+    enabled = find_text("t:Settings/t:Enabled").lower() != "false"
+    restart_interval = find_text("t:Settings/t:RestartOnFailure/t:Interval")
+    count_text = find_text("t:Settings/t:RestartOnFailure/t:Count")
+    restart_count = int(count_text) if count_text.isdigit() else None
+    return TaskInfo(
+        name=name,
+        command=command,
+        arguments=arguments,
+        workdir=workdir,
+        enabled=enabled,
+        restart_interval=restart_interval,
+        restart_count=restart_count,
+    )
+
+
+def query_task(task_name: str = TASK_NAME, *, run: Runner = run_command) -> TaskInfo | None:
+    """Read the registered task's XML; None if no such task exists."""
+    result = run(["schtasks", "/Query", "/TN", task_name, "/XML"], 30)
+    if result.timed_out or result.returncode == -1:
+        raise AutostartError(f"schtasks çalıştırılamadı: {result.output or 'zaman aşımı'}")
+    if result.returncode != 0:
+        out = result.output.lower()
+        if "denied" in out or "erişim engellendi" in out:
+            raise AutostartError(
+                f"Görev sorgulanamadı (erişim engellendi): {result.output}\n"
+                "Düzeltme: komutu görevi kuran Windows kullanıcısıyla (gerekirse yönetici olarak) çalıştırın."
+            )
+        return None
+    if not result.stdout.strip():
+        raise AutostartError("schtasks boş XML döndürdü.")
+    return parse_task_xml(result.stdout, name=task_name)
 
 
 def uninstall(task_name: str = TASK_NAME, *, run: Runner = run_command) -> bool:
