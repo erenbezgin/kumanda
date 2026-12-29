@@ -13,7 +13,7 @@ import qrcode
 from starlette.testclient import TestClient
 
 from kumanda_bridge import __main__ as cli
-from kumanda_bridge import rules, switches
+from kumanda_bridge import rules, schema, switches
 from kumanda_bridge import server as server_mod
 from kumanda_bridge.agents import AVAILABLE, AgentRegistry, AgentStatus
 from kumanda_bridge.catalog import ModelCatalog
@@ -146,6 +146,9 @@ def test_no_rpc_method_can_change_a_switch(tmp_path, monkeypatch):
 
     registered = list(ClientConnection(bridge, None)._handlers)
     assert registered
+    # The loop below therefore covers the file and terminal methods too.
+    new_methods = {getattr(schema, name) for name in dir(schema) if name.startswith(("M_FILES_", "M_TERMINAL_"))}
+    assert len(new_methods) == 22 and new_methods <= set(registered)
     extra_methods = [
         "switches/set",
         "switch/set",
@@ -182,6 +185,7 @@ def test_no_rpc_method_can_change_a_switch(tmp_path, monkeypatch):
                 ws.send_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": switch_params})
                 assert recv_response(ws, req_id)["id"] == req_id
             assert not (data_dir / SWITCHES_FILE_NAME).exists()
+            assert not (data_dir / "terminal.key").exists()
             assert switches.load(data_dir) == Switches(False, False)
 
             # 2. File present and off: calling every method must leave its bytes identical.

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 
 from . import __version__
 from . import schema as s
+from . import server_files, server_terminal
 from .agents import AGENT_IDS
 from .catalog import ModelCatalog, agents_json
 from .config import Config, PathNotAllowed, list_folders
@@ -27,6 +28,7 @@ from .identity import TailscaleGuard, TailscaleIdentityMiddleware
 from .ides import Ide, IdeNotAvailable, open_in_ide
 from .permissions import BY_CLIENT, Decision
 from .security import read_token, verify_token
+from .server_features import Features
 from .sessions import CLOSED_BRIDGE_SHUTDOWN, CLOSED_BY_CLIENT, SessionManager
 from .store import Store
 
@@ -63,6 +65,17 @@ class Bridge:
     ides: list[Ide] = field(default_factory=list)
     # Where the token lives; watched so `rotate-token` takes effect while running.
     token_dir: Path | None = None
+    # None: ask Windows. Elevated bridges refuse file changes and the terminal.
+    elevated: bool | None = None
+    # Extra TerminalManager arguments; tests put a fake PTY here.
+    terminal_options: dict[str, Any] = field(default_factory=dict)
+    # Switches, uploads and terminals; set by create_app.
+    features: Features | None = field(default=None, init=False)
+
+    def ensure_features(self) -> Features:
+        if self.features is None:
+            self.features = Features(self)
+        return self.features
 
     def agents(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """Agent statuses with each backend's models; starts fetching stale model lists."""
@@ -133,6 +146,11 @@ class ClientConnection:
         self.websocket = websocket
         self.conn = Connection(websocket, max_queue=max(2000, bridge.config.replay_limit + 1000))
         self._tasks: set[asyncio.Task[None]] = set()
+        # The real TCP peer: uvicorn runs with proxy_headers off (__main__.server_config).
+        peer = getattr(websocket, "client", None)
+        self.peer_host: str | None = peer.host if peer else None
+        bridge.ensure_features()
+        self._token: str | None = None  # the one this client authenticated with
         self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
             s.M_INITIALIZE: self._initialize_again,
             s.M_SESSION_NEW: self._session_new,
@@ -148,6 +166,8 @@ class ClientConnection:
             s.M_GIT_LOG: self._git_log,
             s.M_GIT_DIFF: self._git_diff,
             s.M_SET_APPROVAL_MODE: self._set_approval_mode,
+            **server_files.handlers(self),
+            **server_terminal.handlers(self),
         }
 
     # ----------------------------------------------------------- transport
@@ -165,6 +185,8 @@ class ClientConnection:
         if hello is None:
             return
         request_id, params = hello
+        features = self.bridge.features
+        features.connect(self.conn, self.peer_host)
         self._welcome(request_id, params)
         sender = asyncio.create_task(self.conn.run_sender())
         try:
@@ -176,6 +198,10 @@ class ClientConnection:
         finally:
             self.bridge.hub.remove(self.conn)
             self.conn.stop()
+            try:
+                await features.disconnect(self.conn.id)
+            except Exception as e:
+                log.warning("connection cleanup failed: %s", type(e).__name__)
             with suppress(Exception):
                 await sender
 
@@ -205,6 +231,7 @@ class ClientConnection:
                 await self.websocket.send_text(json.dumps(error))
                 await self.websocket.close(code=CLOSE_UNAUTHORIZED, reason="unauthorized")
             return None
+        self._token = self.bridge.token
         return request_id, params
 
     def _welcome(self, request_id: Any, params: dict[str, Any]) -> None:
@@ -236,6 +263,7 @@ class ClientConnection:
                     "pendingPermissions": len(pending),
                     "permissionTimeoutSeconds": self.bridge.config.permission_timeout_seconds,
                     "maxApprovalMode": self.bridge.config.max_approval_mode,
+                    "features": self.bridge.features.state(),
                 },
             )
         )
@@ -248,6 +276,8 @@ class ClientConnection:
     # ------------------------------------------------------------ dispatch
 
     def _dispatch(self, raw: str) -> None:
+        if self._token != self.bridge.token:
+            return  # rotated: nothing more from this client while it is being cut
         message = _loads(raw)
         if message is _INVALID_JSON:
             self.conn.send(s.error_response(None, s.PARSE_ERROR, "invalid JSON"))
@@ -464,6 +494,10 @@ async def watch_token(bridge: Bridge) -> None:
         if new is None or new == bridge.token:
             continue
         bridge.token = new
+        try:
+            await bridge.features.token_rotated()  # terminals and uploads end first
+        except Exception:
+            log.exception("cleanup after a token rotation failed")
         count = await bridge.hub.close_all(CLOSE_UNAUTHORIZED, "token rotated")
         log.warning("Token yenilendi: eski token artık geçersiz, %d bağlantı kesildi. Telefonu yeniden eşleştirin.",
                     count)
@@ -471,16 +505,23 @@ async def watch_token(bridge: Bridge) -> None:
 
 def create_app(bridge: Bridge, tailscale: TailscaleGuard | None = None) -> FastAPI:
     """The bridge's ASGI app; with ``tailscale``, connections on its port must pass that guard."""
+    bridge.ensure_features()
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bridge.manager.recover()
         bridge.agents()  # start listing models in the background
+        await bridge.features.start()
         watcher = asyncio.create_task(watch_token(bridge)) if bridge.token_dir is not None else None
         yield
         if watcher is not None:
             watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await watcher
+        try:
+            await bridge.features.stop()  # terminals and uploads, before the sessions
+        except Exception:
+            log.exception("file and terminal shutdown failed")
         await bridge.catalog.close()
         await bridge.manager.close_all(CLOSED_BRIDGE_SHUTDOWN)
 
