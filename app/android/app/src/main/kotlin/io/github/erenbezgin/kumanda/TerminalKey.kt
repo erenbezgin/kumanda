@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.KeyProtection
@@ -126,7 +127,8 @@ class TerminalKeyChannel(
             result.success(null)
         } catch (_: IllegalStateException) {
             result.error("no_screen_lock", NO_SCREEN_LOCK_MESSAGE, null)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("kumanda", "terminal key import failed: ${e.javaClass.simpleName}")
             result.error("import_failed", "Terminal anahtarı Keystore'a kaydedilemedi", null)
         } finally {
             keyBytes.fill(0)
