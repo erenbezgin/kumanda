@@ -8,10 +8,15 @@ Start a session, send a prompt, watch the agent work and approve or reject each 
 
 ## What you can do
 
+- **See it at a glance:** the home screen shows what waits for you, what is working and what finished today.
 - **Run sessions:** pick an agent, a model and a project folder, then follow messages and tool calls live.
-- **Approve from your phone:** see the command or a colored diff first, then approve, reject with a note, or reject and stop.
+- **Ready-made tasks:** start common jobs (run the tests, find bugs, explain the project) with one tap, and add your own.
+- **Talk instead of typing:** dictate a request and have the answer read aloud, using the phone's own speech services. Approvals are always a tap, never voice.
+- **Follow Claude on the PC:** read Claude Code conversations from your allowed folders live, and continue one from the phone. Continuing makes a copy; the conversation on the PC stays as it is.
+- **Approve from your phone:** see in plain words what is asked, with the command or a colored diff, then approve, reject with a note, or reject and stop.
 - **Choose how much to approve:** ask for everything, auto-approve edits, or auto-approve all for a limited time.
-- **Review changes:** browse uncommitted changes, commits and diffs. This view is read-only.
+- **Review changes:** browse uncommitted changes, commits and diffs. With file writing turned on at the PC you can also commit chosen files; nothing is pushed. Projects with commit hooks have to be committed on the PC.
+- **Separate copies:** let an agent work in its own git worktree so it does not mix with other work.
 - **Files:** browse, read, search and download files inside `allowed_roots` by default. Editing, creating, uploading and deleting are off until you turn them on at the PC, and deletes go to the Recycle Bin.
 - **Terminal:** open a real PowerShell tab from your phone (Android 11+). It is off until turned on at the PC and paired with its own key, and asks for fingerprint or screen lock again after 10 idle minutes.
 - **Proven-done check:** after a completed turn that changes files or runs commands, the bridge runs your project's own test command and shows the result in the session (with a re-run action in the menu).
@@ -93,7 +98,7 @@ Never share the QR code or the token. Read the [bridge guide](bridge/README.md) 
 
 - Background notifications use an Android foreground service instead of push (FCM); exempting the app from battery optimization helps keep the connection alive.
 - The phone terminal needs Android 11 or newer.
-- The app's interface and the detailed guides are in Turkish.
+- The app is in Turkish and English. The desktop app, messages that come from the bridge and the detailed guides are in Turkish.
 - The app pairs with one PC at a time.
 
 ## Documentation
