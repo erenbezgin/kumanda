@@ -606,6 +606,7 @@ final class SessionStateChanged extends SessionUpdate {
     this.backend,
     this.model,
     this.effort,
+    this.verification,
   });
 
   factory SessionStateChanged.fromJson(Json json) => SessionStateChanged(
@@ -617,9 +618,15 @@ final class SessionStateChanged extends SessionUpdate {
     backend: optString(json, 'backend'),
     model: optString(json, 'model'),
     effort: optString(json, 'effort'),
+    verification: optJson(json, 'verification') == null
+        ? null
+        : VerificationInfo.fromJson(optJson(json, 'verification')),
   );
 
   final SessionState state;
+
+  /// Null when the event does not say.
+  final VerificationInfo? verification;
 
   /// Why a session closed: client, agent_exited, bridge_shutdown, bridge_restart, start_failed.
   final String? reason;

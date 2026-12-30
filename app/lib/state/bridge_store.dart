@@ -218,6 +218,7 @@ class BridgeStore extends Notifier<BridgeState> {
               backend: update.backend,
               model: update.model,
               effort: update.effort,
+              verification: update.verification ?? VerificationInfo.none,
             )
           : known.copyWith(
               state: update.state,
@@ -226,6 +227,7 @@ class BridgeStore extends Notifier<BridgeState> {
               backend: update.backend,
               model: update.model,
               effort: update.effort,
+              verification: update.verification,
               closedAt: closed ? event.ts : null,
               closeReason: closed ? update.reason : null,
             );

@@ -71,6 +71,24 @@ void main() {
     expect(state().timeline('a').events.map((e) => e.seq), [1, 3]);
   });
 
+  test('a session started now knows whether a check is defined', () async {
+    final socket = await welcomed();
+    Map<String, Object?> idle(bool? defined) => {
+      'sessionUpdate': 'session_state',
+      'state': 'idle',
+      if (defined != null) 'verification': {'defined': defined},
+    };
+    socket.push(stateUpdate(1, 'n', idle(true)));
+    await settle();
+    expect(state().sessions['n']!.verification.defined, isTrue);
+    socket.push(stateUpdate(2, 'n', {'sessionUpdate': 'session_state', 'state': 'running'}));
+    await settle();
+    expect(state().sessions['n']!.verification.defined, isTrue);
+    socket.push(stateUpdate(3, 'n', idle(false)));
+    await settle();
+    expect(state().sessions['n']!.verification.defined, isFalse);
+  });
+
   test('approval mode: set from the app and followed from events', () async {
     final socket = await welcomed(sessions: [session('a', 'idle')]);
     final set = store().setApprovalMode('a', 'edits', duration: 'turn');
