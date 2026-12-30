@@ -1,0 +1,90 @@
+/// How the app looks and whether the first-run guide was seen, kept on the phone.
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../protocol/json.dart';
+
+class AppSettings {
+  const AppSettings({this.themeMode = ThemeMode.system, this.guideSeen = false});
+
+  factory AppSettings.fromJson(Json json) => AppSettings(
+    themeMode: ThemeMode.values.asNameMap()[optString(json, 'theme')] ?? ThemeMode.system,
+    guideSeen: optBool(json, 'guideSeen') ?? false,
+  );
+
+  final ThemeMode themeMode;
+  final bool guideSeen;
+
+  AppSettings copyWith({ThemeMode? themeMode, bool? guideSeen}) =>
+      AppSettings(themeMode: themeMode ?? this.themeMode, guideSeen: guideSeen ?? this.guideSeen);
+
+  Json toJson() => {'theme': themeMode.name, 'guideSeen': guideSeen};
+}
+
+abstract interface class AppSettingsStorage {
+  Future<String?> read();
+  Future<void> write(String value);
+}
+
+class SecureAppSettingsStorage implements AppSettingsStorage {
+  const SecureAppSettingsStorage([this._storage = const FlutterSecureStorage()]);
+
+  static const _key = 'kumanda.appSettings';
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read() => _storage.read(key: _key);
+
+  @override
+  Future<void> write(String value) => _storage.write(key: _key, value: value);
+}
+
+/// For tests.
+class MemoryAppSettingsStorage implements AppSettingsStorage {
+  MemoryAppSettingsStorage([this.value]);
+
+  String? value;
+
+  @override
+  Future<String?> read() async => value;
+
+  @override
+  Future<void> write(String value) async => this.value = value;
+}
+
+final appSettingsStorageProvider = Provider<AppSettingsStorage>((ref) => const SecureAppSettingsStorage());
+
+final appSettingsProvider = AsyncNotifierProvider<AppSettingsNotifier, AppSettings>(AppSettingsNotifier.new);
+
+class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
+  @override
+  Future<AppSettings> build() async {
+    try {
+      final text = await ref.watch(appSettingsStorageProvider).read();
+      if (text == null) return const AppSettings();
+      return AppSettings.fromJson(asJson(jsonDecode(text), 'appSettings'));
+    } catch (_) {
+      return const AppSettings(); // unreadable or no storage: start fresh
+    }
+  }
+
+  Future<void> _save(AppSettings settings) async {
+    state = AsyncData(settings);
+    try {
+      await ref.read(appSettingsStorageProvider).write(jsonEncode(settings.toJson()));
+    } catch (_) {
+      // A look that is not remembered must not break the app.
+    }
+  }
+
+  AppSettings get _current => state.value ?? const AppSettings();
+
+  Future<void> setThemeMode(ThemeMode mode) => _save(_current.copyWith(themeMode: mode));
+
+  Future<void> setGuideSeen({bool seen = true}) => _save(_current.copyWith(guideSeen: seen));
+}

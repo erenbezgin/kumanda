@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/strings.dart';
 import '../../protocol/git_models.dart';
+import '../theme.dart';
 
 const _added = Color(0xFF3FB950);
 const _removed = Color(0xFFF85149);
@@ -25,18 +26,19 @@ class LineCounts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = Theme.of(context).textTheme.labelMedium;
+    final colors = StatusColors.of(context);
     if (binary) return Text('bin', style: style);
     return Text.rich(
       TextSpan(
         children: [
           TextSpan(
             text: '+$additions',
-            style: style?.copyWith(color: _added),
+            style: style?.copyWith(color: colors.done.text),
           ),
           const TextSpan(text: ' '),
           TextSpan(
             text: '−$deletions',
-            style: style?.copyWith(color: _removed),
+            style: style?.copyWith(color: colors.failed.text),
           ),
         ],
       ),
@@ -45,7 +47,13 @@ class LineCounts extends StatelessWidget {
 }
 
 /// Icon and color for a change kind (`modified`, `added`, ...).
-({IconData icon, Color color}) changeKindStyle(String kind) => switch (kind) {
+({IconData icon, Color color}) changeKindStyle(String kind, {Brightness brightness = Brightness.dark}) {
+  final style = _changeKindStyle(kind);
+  if (brightness == Brightness.dark) return style;
+  return (icon: style.icon, color: Color.lerp(style.color, Colors.black, 0.4)!); // too pale on white
+}
+
+({IconData icon, Color color}) _changeKindStyle(String kind) => switch (kind) {
   'added' || 'untracked' => (icon: Icons.add_box_outlined, color: _added),
   'deleted' => (icon: Icons.indeterminate_check_box_outlined, color: _removed),
   'renamed' || 'copied' => (icon: Icons.drive_file_move_outline, color: _hunk),
@@ -102,7 +110,7 @@ class _DiffLineRow extends StatelessWidget {
     final (background, marker, color) = switch (line.kind) {
       DiffLineKind.added => (_added.withValues(alpha: 0.16), '+', theme.colorScheme.onSurface),
       DiffLineKind.removed => (_removed.withValues(alpha: 0.16), '-', theme.colorScheme.onSurface),
-      DiffLineKind.hunk => (_hunk.withValues(alpha: 0.12), '', _hunk),
+      DiffLineKind.hunk => (_hunk.withValues(alpha: 0.12), '', StatusColors.of(context).working.text),
       DiffLineKind.note => (Colors.transparent, '', muted),
       DiffLineKind.context => (Colors.transparent, ' ', theme.colorScheme.onSurface),
     };

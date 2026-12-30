@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumanda/l10n/strings.dart';
 import 'package:kumanda/notifications/notification_platform.dart';
+import 'package:kumanda/state/app_settings.dart';
 import 'package:kumanda/state/notification_settings.dart';
 import 'package:kumanda/state/providers.dart';
 import 'package:kumanda/ui/settings_screen.dart';
@@ -12,12 +13,16 @@ import 'package:kumanda/ui/settings_screen.dart';
 import '../support/fake_notification_platform.dart';
 
 void main() {
+  final look = MemoryAppSettingsStorage();
+  setUp(() => look.value = null);
+
   Widget wrap(FakeNotificationPlatform platform, MemoryNotificationSettingsStorage storage, {Key? key}) {
     return ProviderScope(
       key: key,
       overrides: [
         notificationPlatformProvider.overrideWithValue(platform),
         notificationSettingsStorageProvider.overrideWithValue(storage),
+        appSettingsStorageProvider.overrideWithValue(look),
       ],
       child: const MaterialApp(home: SettingsScreen()),
     );
@@ -121,5 +126,19 @@ void main() {
 
     expect(find.text(S.batteryOptimizationExempt), findsOneWidget);
     expect(find.text(S.openBatterySettings), findsNothing);
+  });
+
+  testWidgets('the theme choice is applied and remembered', (tester) async {
+    final platform = FakeNotificationPlatform();
+    addTearDown(platform.dispose);
+    await tester.pumpWidget(wrap(platform, MemoryNotificationSettingsStorage()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(S.themeLight));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(look.value!), {'theme': 'light', 'guideSeen': false});
+    expect(tester.widget<SegmentedButton<ThemeMode>>(find.byType(SegmentedButton<ThemeMode>)).selected, {
+      ThemeMode.light,
+    });
   });
 }

@@ -28,7 +28,13 @@ class AgentAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = agentStyle(agent);
-    final color = enabled ? style.color : Theme.of(context).disabledColor;
+    final theme = Theme.of(context);
+    final light = theme.brightness == Brightness.light;
+    final color = !enabled
+        ? theme.disabledColor
+        : light
+        ? Color.lerp(style.color, Colors.black, 0.3)! // the plain colors are too pale on white
+        : style.color;
     return Container(
       width: size,
       height: size,

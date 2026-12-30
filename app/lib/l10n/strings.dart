@@ -507,6 +507,10 @@ abstract final class S {
 
   // ---------------------------------------- notifications & settings
   static const settingsTitle = 'Ayarlar';
+  static const appearanceSection = 'Görünüm';
+  static const themeSystem = 'Telefonla aynı';
+  static const themeLight = 'Açık';
+  static const themeDark = 'Koyu';
   static const notificationsSection = 'Bildirimler';
   static const notificationsEnabledTitle = 'Arka plan bildirimleri';
   static const notificationsEnabledSubtitle =

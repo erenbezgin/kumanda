@@ -1,4 +1,4 @@
-/// Notification and Android system permission settings.
+/// Appearance, notifications and Android system permission settings.
 library;
 
 import 'dart:async';
@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/strings.dart';
 import '../notifications/notification_platform.dart';
+import '../state/app_settings.dart';
 import '../state/notification_settings.dart';
 import '../state/providers.dart';
 
@@ -72,18 +73,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final settings = ref.watch(notificationSettingsProvider).value ?? const NotificationSettings();
+    final appearance = ref.watch(appSettingsProvider).value ?? const AppSettings();
 
     return Scaffold(
       appBar: AppBar(title: const Text(S.settingsTitle)),
       body: ListView(
         children: [
+          const _SectionTitle(S.appearanceSection),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(
-              S.notificationsSection,
-              style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(value: ThemeMode.system, label: Text(S.themeSystem)),
+                ButtonSegment(value: ThemeMode.light, label: Text(S.themeLight)),
+                ButtonSegment(value: ThemeMode.dark, label: Text(S.themeDark)),
+              ],
+              showSelectedIcon: false,
+              selected: {appearance.themeMode},
+              onSelectionChanged: (choice) => ref.read(appSettingsProvider.notifier).setThemeMode(choice.single),
             ),
           ),
+          const _SectionTitle(S.notificationsSection),
           SwitchListTile(
             title: const Text(S.notificationsEnabledTitle),
             subtitle: const Text(S.notificationsEnabledSubtitle),
@@ -152,6 +162,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
     );
   }
 }

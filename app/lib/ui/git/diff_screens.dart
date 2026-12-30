@@ -38,7 +38,7 @@ class DiffFileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = changeKindStyle(kind);
+    final style = changeKindStyle(kind, brightness: Theme.of(context).brightness);
     final folder = path.contains('/') ? path.substring(0, path.lastIndexOf('/')) : '';
     final details = [
       S.changeKind(kind),

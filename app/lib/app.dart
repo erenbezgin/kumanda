@@ -1,4 +1,4 @@
-/// The app shell: dark Material 3 theme, and pairing vs. sessions as home.
+/// The app shell: theme, and pairing vs. sessions as home.
 library;
 
 import 'dart:async';
@@ -8,22 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'l10n/strings.dart';
 import 'notifications/notification_platform.dart';
+import 'state/app_settings.dart';
 import 'state/bridge_store.dart';
 import 'state/providers.dart';
 import 'state/terminal_controller.dart';
 import 'ui/pairing_screen.dart';
 import 'ui/session_screen.dart';
 import 'ui/sessions_screen.dart';
-
-ThemeData buildTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF3D7BF7), brightness: Brightness.dark);
-  return ThemeData(
-    colorScheme: scheme,
-    useMaterial3: true,
-    inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-  );
-}
+import 'ui/theme.dart';
 
 class KumandaApp extends ConsumerStatefulWidget {
   const KumandaApp({super.key});
@@ -89,14 +81,14 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
   @override
   Widget build(BuildContext context) {
     final pairing = ref.watch(pairingProvider);
-    final theme = buildTheme();
+    final themeMode = ref.watch(appSettingsProvider.select((s) => s.value?.themeMode)) ?? ThemeMode.system;
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: S.appTitle,
       debugShowCheckedModeBanner: false,
-      theme: theme,
-      darkTheme: theme,
-      themeMode: ThemeMode.dark,
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
+      themeMode: themeMode,
       home: switch (pairing) {
         AsyncData(value: null) || AsyncError() => const PairingScreen(),
         AsyncData() => const SessionsScreen(),

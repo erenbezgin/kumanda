@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kumanda/app.dart';
 import 'package:kumanda/l10n/strings.dart';
 import 'package:kumanda/protocol/bridge_client.dart';
 import 'package:kumanda/protocol/json.dart';
@@ -15,6 +14,7 @@ import 'package:kumanda/protocol/transport.dart';
 import 'package:kumanda/state/bridge_store.dart';
 import 'package:kumanda/state/pairing_storage.dart';
 import 'package:kumanda/state/providers.dart';
+import 'package:kumanda/ui/theme.dart';
 import 'package:kumanda/ui/files/file_editor_screen.dart';
 import 'package:kumanda/ui/files/file_transfer.dart';
 import 'package:kumanda/ui/files/files_screen.dart';
@@ -244,7 +244,7 @@ Future<void> _pumpFiles(
         fileTransferPlatformProvider.overrideWithValue(transfer ?? _FakeFileTransfer()),
       ],
       child: MaterialApp(
-        theme: buildTheme(),
+        theme: buildTheme(Brightness.dark),
         home: Consumer(
           builder: (context, ref, _) {
             ref.watch(bridgeStoreProvider);
