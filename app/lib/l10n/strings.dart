@@ -203,6 +203,82 @@ abstract final class S {
       _t('Bu projede henüz iş yok. Aşağıya yaz ya da hazır işlerden birine dokun.', 'No tasks here yet. Write one below or tap a ready-made one.');
   static String get newTaskHint => _t('Ne yapılsın?', 'What should be done?');
   static String get readyJobs => _t('Hazır işler', 'Ready-made tasks');
+  // ------------------------------------------------------------ commit
+  static String get commitTitle => _t('Değişiklikleri kaydet (commit)', 'Save the changes (commit)');
+  static String get commitExplain => _t(
+    'İşaretli dosyalar projenin geçmişine eklenir. Yalnız bilgisayarında kalır, internete gönderilmez.',
+    "The ticked files are added to the project's history. It stays on your PC; nothing is sent online.",
+  );
+  static String commitFiles(int chosen, int all) => _t('$all dosyadan $chosen tanesi', '$chosen of $all files');
+  static String get commitMessageHint => _t('Ne değişti? Kısaca yaz', 'What changed? Keep it short');
+  static String get commitNeedsMessage => _t('Önce ne değiştiğini kısaca yaz.', 'First write briefly what changed.');
+  static String get commitButton => _t('Kaydet', 'Save');
+  static String commitDone(String hash) => _t('Kaydedildi: $hash', 'Saved: $hash');
+  static String get commitSwitchedOff => _t(
+    'Buradan commit atmak için bilgisayardaki kumanda uygulamasında "dosya yazma" açık olmalı.',
+    'To commit from here, turn on "file writing" in the kumanda app on the PC.',
+  );
+
+  // ----------------------------------------------------- separate copies
+  static String get separateCopy => _t('Ayrı kopyada', 'Separate copy');
+  static String get separateCopyHelp => _t(
+    'Ajan projenin ayrı bir kopyasında çalışır; diğer ajanlarla ve senin açık işinle karışmaz. '
+        'Commit edilmemiş değişiklikler kopyaya geçmez.',
+    'The agent works in a separate copy, so it does not mix with other agents or your open work. '
+        'Uncommitted changes are not in the copy.',
+  );
+  static String get copyExplain => _t(
+    'Burası projenin ayrı bir kopyası. İş bitince ana projeye alabilir, sonra kopyayı silebilirsin.',
+    'This is a separate copy of the project. When done, bring the work into the main project, then delete the copy.',
+  );
+  static String get copyDirty => _t(
+    'Burası projenin ayrı bir kopyası. Ana projeye almak için önce değişiklikleri commit et.',
+    'This is a separate copy of the project. Commit the changes before bringing them into the main project.',
+  );
+  static String get copyBringBack => _t('Ana projeye al', 'Bring into project');
+  static String copyMergePrompt(String branch) => _t(
+    '"$branch" dalındaki işi şu an açık olan dala birleştir. Çakışma çıkarsa durup bana sor. Push yapma.',
+    'Merge the branch "$branch" into the branch that is checked out now. If there is a conflict, stop and ask me. '
+        'Do not push.',
+  );
+  static String get copyRemove => _t('Kopyayı sil', 'Delete the copy');
+  static String get copyRemoveQuestion => _t(
+    'Kopyanın klasörü silinir. Commit edilen işler dalında kalır, kaybolmaz.',
+    "The copy's folder is deleted. Committed work stays on its branch.",
+  );
+  static String get copyRemoved => _t('Kopya silindi.', 'Copy deleted.');
+
+  // ------------------------------------------------------------- guide
+  static String get guideSkip => _t('Geç', 'Skip');
+  static String get guideNext => _t('Devam', 'Next');
+  static String get guideStart => _t('Başla', 'Start');
+  static String get guideAgain => _t('Tanıtımı tekrar göster', 'Show the introduction again');
+  static String get guideWelcomeTitle => _t('Bilgisayarındaki ajan cebinde', 'The agent on your PC, in your pocket');
+  static String get guideWelcomeBody => _t(
+    'Evden çıktığında da bilgisayarındaki Claude, Codex ya da Gemini\'ye iş verir, ne yaptığını izler ve '
+        'cevaplarını okursun. İşler bilgisayarında yapılır, telefon yalnız kumandadır.',
+    'Give work to Claude, Codex or Gemini on your PC when you are out, watch what they do and read the answers. '
+        'The work happens on your PC; the phone is only the remote.',
+  );
+  static String get guideConnectTitle => _t('Bir kere bağla, hep bağlı kalsın', 'Connect once');
+  static String get guideConnectBody => _t(
+    'Bilgisayarda kumanda uygulamasını aç, "Telefonu eşleştir"e bas ve çıkan kareyi okut. '
+        'Evin dışında da çalışması için iki cihazda da aynı hesapla Tailscale açık olmalı.',
+    'Open kumanda on the PC, choose to pair a phone and scan the code. To use it away from home, '
+        'Tailscale must be on with the same account on both devices.',
+  );
+  static String get guideApproveTitle => _t('Son sözü sen söylersin', 'You have the last word');
+  static String get guideApproveBody => _t(
+    'Ajan bir şey yapmadan önce sana sorar ve ne istediğini düz bir dille görürsün. '
+        'Sarı seni bekliyor, mavi çalışıyor, yeşil bitti demek. Emin değilsen "Reddet" her zaman güvenlidir.',
+    'The agent asks before it acts, and you see what it wants in plain words. '
+        'Yellow waits for you, blue is working, green is done. If you are not sure, "Deny" is always safe.',
+  );
+  static String get guideTalkTitle => _t('Yazmak zorunda değilsin', 'You do not have to type');
+  static String get guideTalkBody => _t(
+    'Mikrofona dokunup söyle, cevabı sesli dinle. Bilgisayarda süren Claude konuşmalarını da buradan canlı izle.',
+    'Tap the microphone and speak, and listen to the answer. You can also follow Claude conversations running on the PC.',
+  );
   static String get computerSection => _t('Bilgisayar', 'Computer');
   static String get moreOptions => _t('Diğer seçenekler…', 'More options…');
   static String get addJob => _t('Ekle', 'Add');

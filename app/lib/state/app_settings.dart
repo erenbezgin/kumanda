@@ -26,11 +26,12 @@ class ReadyJob {
 }
 
 class AppSettings {
-  const AppSettings({this.themeMode = ThemeMode.system, this.guideSeen = false, this.jobs = const []});
+  const AppSettings({this.themeMode = ThemeMode.system, this.guideSeen = false, this.jobs = const [], this.language});
 
   factory AppSettings.fromJson(Json json) => AppSettings(
     themeMode: ThemeMode.values.asNameMap()[optString(json, 'theme')] ?? ThemeMode.system,
     guideSeen: optBool(json, 'guideSeen') ?? false,
+    language: AppLanguage.values.asNameMap()[optString(json, 'language')],
     jobs: [
       for (final job in optList(json, 'jobs'))
         if (job is Json && job['name'] is String && job['text'] is String)
@@ -41,18 +42,23 @@ class AppSettings {
   final ThemeMode themeMode;
   final bool guideSeen;
 
+  /// Null follows the phone: Turkish on a Turkish phone, English elsewhere.
+  final AppLanguage? language;
+
   /// The user's own, besides [ReadyJob.builtIn].
   final List<ReadyJob> jobs;
 
-  AppSettings copyWith({ThemeMode? themeMode, bool? guideSeen, List<ReadyJob>? jobs}) => AppSettings(
+  AppSettings copyWith({ThemeMode? themeMode, bool? guideSeen, List<ReadyJob>? jobs, AppLanguage? language}) => AppSettings(
     themeMode: themeMode ?? this.themeMode,
     guideSeen: guideSeen ?? this.guideSeen,
     jobs: jobs ?? this.jobs,
+    language: language ?? this.language,
   );
 
   Json toJson() => {
     'theme': themeMode.name,
     'guideSeen': guideSeen,
+    'language': ?language?.name,
     if (jobs.isNotEmpty)
       'jobs': [
         for (final job in jobs) {'name': job.name, 'text': job.text},
@@ -119,6 +125,8 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   AppSettings get _current => state.value ?? const AppSettings();
 
   Future<void> setThemeMode(ThemeMode mode) => _save(_current.copyWith(themeMode: mode));
+
+  Future<void> setLanguage(AppLanguage language) => _save(_current.copyWith(language: language));
 
   Future<void> addJob(ReadyJob job) => _save(_current.copyWith(jobs: [..._current.jobs, job]));
 

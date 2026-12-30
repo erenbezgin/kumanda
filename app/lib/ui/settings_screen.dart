@@ -13,6 +13,7 @@ import '../state/bridge_store.dart';
 import '../state/notification_settings.dart';
 import '../state/providers.dart';
 import 'connection_diagnosis_screen.dart';
+import 'guide_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -110,6 +111,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onSelectionChanged: (choice) => ref.read(appSettingsProvider.notifier).setThemeMode(choice.single),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SegmentedButton<AppLanguage>(
+              segments: [
+                for (final language in AppLanguage.values) ButtonSegment(value: language, label: Text(language.title)),
+              ],
+              showSelectedIcon: false,
+              selected: {S.language},
+              onSelectionChanged: (choice) => ref.read(appSettingsProvider.notifier).setLanguage(choice.single),
+            ),
+          ),
           const _SectionTitle(S.notificationsSection),
           SwitchListTile(
             title: const Text(S.notificationsEnabledTitle),
@@ -194,6 +206,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 MaterialPageRoute<void>(builder: (_) => const ConnectionDiagnosisScreen()),
               ),
             ),
+          ListTile(
+            leading: const Icon(Icons.school_outlined),
+            title: Text(S.guideAgain),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (context) => GuideScreen(onDone: () => Navigator.of(context).pop()),
+              ),
+            ),
+          ),
           ListTile(
             leading: Icon(Icons.link_off, color: theme.colorScheme.error),
             title: const Text(S.forgetPairing),

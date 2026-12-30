@@ -22,8 +22,18 @@ class Project {
 }
 
 /// The same folder written differently (`C:\a`, `c:/a/`) is one project.
-String folderKey(String path) =>
-    path.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+/// So is a separate copy kumanda made inside it (`<project>/.kumanda/<name>`).
+String folderKey(String path) => _slashed(projectFolder(path)).toLowerCase();
+
+String _slashed(String path) => path.replaceAll(r'\', '/').replaceAll(RegExp(r'/+$'), '');
+
+final _copy = RegExp(r'[\\/]\.kumanda[\\/][^\\/]+[\\/]*$');
+
+/// Whether [path] is a separate working copy kumanda made for an agent.
+bool isSeparateCopy(String path) => _copy.hasMatch(path);
+
+/// The project a separate copy belongs to; any other path as it is.
+String projectFolder(String path) => path.replaceFirst(_copy, '');
 
 List<Project> projectsOf(List<FolderEntry> roots, List<SessionInfo> sessions) {
   final paths = <String, String>{for (final root in roots) folderKey(root.path): root.path};
@@ -31,7 +41,7 @@ List<Project> projectsOf(List<FolderEntry> roots, List<SessionInfo> sessions) {
   for (final session in sessions) {
     final key = folderKey(session.cwd);
     if (key.isEmpty) continue;
-    paths.putIfAbsent(key, () => session.cwd);
+    paths.putIfAbsent(key, () => projectFolder(session.cwd));
     byFolder.putIfAbsent(key, () => []).add(session);
   }
   final projects = [

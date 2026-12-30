@@ -359,6 +359,17 @@ class BridgeStore extends Notifier<BridgeState> {
   Future<GitDiff> gitDiff(String path, {String? commit, String? file}) =>
       _client.gitDiff(path, commit: commit, file: file);
 
+  Future<GitCommit> gitCommit(
+    String path, {
+    required List<String> files,
+    required String message,
+    required String? head,
+  }) => _client.gitCommit(path, files: files, message: message, head: head);
+
+  Future<String> gitWorktreeAdd(String path, {String? name}) => _client.gitWorktreeAdd(path, name: name);
+
+  Future<void> gitWorktreeRemove(String path) => _client.gitWorktreeRemove(path);
+
   Future<FileListing> filesList([String? path]) => _client.filesList(path);
 
   Future<FileStat> filesStat(String path) => _client.filesStat(path);

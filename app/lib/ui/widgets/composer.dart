@@ -15,6 +15,7 @@ class Composer extends StatelessWidget {
     required this.onSend,
     this.busy = false,
     this.above,
+    this.sendLabel,
   });
 
   final TextEditingController controller;
@@ -25,6 +26,9 @@ class Composer extends StatelessWidget {
   /// Sending: shows progress instead of the arrow.
   final bool busy;
   final Widget? above;
+
+  /// Words on the button instead of an arrow, for sending that needs a name.
+  final String? sendLabel;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -50,13 +54,17 @@ class Composer extends StatelessWidget {
                   ),
                 ),
                 DictateButton(controller: controller, enabled: !busy),
-                IconButton.filled(
-                  tooltip: S.send,
-                  onPressed: canSend && !busy ? onSend : null,
-                  icon: busy
-                      ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.send),
-                ),
+                if (sendLabel case final label?)
+                  FilledButton(
+                    onPressed: canSend && !busy ? onSend : null,
+                    child: busy ? const _Busy() : Text(label),
+                  )
+                else
+                  IconButton.filled(
+                    tooltip: S.send,
+                    onPressed: canSend && !busy ? onSend : null,
+                    icon: busy ? const _Busy() : const Icon(Icons.send),
+                  ),
               ],
             ),
           ),
@@ -64,4 +72,12 @@ class Composer extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _Busy extends StatelessWidget {
+  const _Busy();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2));
 }

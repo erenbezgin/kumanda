@@ -757,6 +757,34 @@ class BridgeClient {
     asJson(await request('git/diff', {'path': path, 'commit': ?commit, 'file': ?file}), 'result'),
   );
 
+  /// Commits exactly [files] on top of [head] (as `git/status` gave them).
+  Future<GitCommit> gitCommit(
+    String path, {
+    required List<String> files,
+    required String message,
+    required String? head,
+  }) async {
+    final result = await request('git/commit', {
+      'path': path,
+      'files': files,
+      'message': message,
+      'head': head,
+    }, timeout: const Duration(seconds: 90));
+    return GitCommit.fromJson(asJson(asJson(result, 'result')['commit'], 'commit'));
+  }
+
+  /// A second working copy on its own branch; returns its folder.
+  Future<String> gitWorktreeAdd(String path, {String? name}) async => reqString(
+    asJson(
+      await request('git/worktree_add', {'path': path, 'name': ?name}, timeout: const Duration(minutes: 4)),
+      'result',
+    ),
+    'path',
+  );
+
+  Future<void> gitWorktreeRemove(String path) =>
+      request('git/worktree_remove', {'path': path}, timeout: const Duration(minutes: 4));
+
   // ------------------------------------------------------------------ files
 
   Future<FileListing> filesList([String? path]) async =>

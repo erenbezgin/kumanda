@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../protocol/models.dart';
 import '../format.dart';
+import '../plain_request.dart';
 import 'edit_preview.dart';
 
 class ApprovalCard extends StatefulWidget {
@@ -79,6 +80,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final colors = theme.colorScheme;
     final request = widget.request;
     final call = request.toolCall;
+    final plain = plainRequest(call);
     final expiresAt = request.expiresAt;
     final remaining = expiresAt?.difference(widget.now().toUtc());
     final expired = remaining != null && remaining <= Duration.zero;
@@ -105,7 +107,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(S.approvalNeeded, style: theme.textTheme.labelSmall),
-                      Text(request.toolLabel, style: theme.textTheme.titleMedium),
+                      Text(plain.title, style: theme.textTheme.titleMedium),
                     ],
                   ),
                 ),
@@ -118,6 +120,10 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const SizedBox(height: 8),
+                    Text(plain.help, style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 8),
+                    Text(request.toolLabel, style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
                     Text(call.title, style: theme.textTheme.bodyMedium),
                     if (description != null && description.isNotEmpty && description != call.title)

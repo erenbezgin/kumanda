@@ -10,9 +10,13 @@ import '../../l10n/strings.dart';
 import '../../protocol/git_models.dart';
 import '../../protocol/jsonrpc.dart';
 import '../../state/bridge_store.dart';
+import '../../state/projects.dart';
 import '../../state/providers.dart';
 import '../format.dart';
 import '../widgets/diff_view.dart';
+import '../start_task.dart';
+import '../theme.dart';
+import 'commit_screen.dart';
 import 'diff_screens.dart';
 
 const _pageSize = 30;
@@ -98,6 +102,35 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
     }
   }
 
+  Future<void> _newCommit(GitStatus status) async {
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => NewCommitScreen(path: widget.path, status: status)),
+    );
+    if (mounted) await _load();
+    if ((done ?? false) && mounted) setState(() {});
+  }
+
+  Future<void> _removeCopy() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.copyRemove),
+        content: Text(S.copyRemoveQuestion),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.delete)),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false) || !mounted) return;
+    try {
+      await ref.read(bridgeStoreProvider.notifier).gitWorktreeRemove(widget.path);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.copyRemoved)));
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
+  }
+
   void _openFile(GitFileChange file) => Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => FileDiffScreen(repoPath: widget.path, path: file.path),
@@ -122,6 +155,7 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
     });
     final theme = Theme.of(context);
     final status = _status;
+    final canWrite = ref.watch(bridgeStoreProvider.select((s) => s.features.files.write));
 
     final Widget content;
     if (_notARepo) {
@@ -138,7 +172,31 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
         children: [
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           _BranchHeader(status: status),
+          if (isSeparateCopy(widget.path))
+            _SeparateCopyCard(
+              dirty: !status.clean,
+              onBringBack: status.branch == null
+                  ? null
+                  : () => startFromSheet(
+                      context,
+                      ref,
+                      folder: projectFolder(widget.path),
+                      firstPrompt: S.copyMergePrompt(status.branch!),
+                    ),
+              onRemove: _removeCopy,
+            ),
           _SectionTitle(S.uncommittedChanges(status.files.length)),
+          if (!status.clean)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: canWrite
+                  ? FilledButton.tonalIcon(
+                      onPressed: () => _newCommit(status),
+                      icon: const Icon(Icons.check),
+                      label: Text(S.commitTitle),
+                    )
+                  : Text(S.commitSwitchedOff, style: theme.textTheme.bodySmall),
+            ),
           if (status.clean)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -230,6 +288,41 @@ class _BranchHeader extends StatelessWidget {
         style: theme.textTheme.bodySmall,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+/// For an agent's separate copy: how its work gets back, and how to clean up.
+class _SeparateCopyCard extends StatelessWidget {
+  const _SeparateCopyCard({required this.dirty, required this.onBringBack, required this.onRemove});
+
+  final bool dirty;
+  final VoidCallback? onBringBack;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = StatusColors.of(context).working;
+    return Card(
+      elevation: 0,
+      color: color.surface,
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(dirty ? S.copyDirty : S.copyExplain),
+            Wrap(
+              alignment: WrapAlignment.end,
+              children: [
+                TextButton(onPressed: dirty ? null : onRemove, child: Text(S.copyRemove)),
+                TextButton(onPressed: dirty ? null : onBringBack, child: Text(S.copyBringBack)),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -145,6 +145,7 @@ class _TasksTab extends ConsumerStatefulWidget {
 class _TasksTabState extends ConsumerState<_TasksTab> with AutomaticKeepAliveClientMixin {
   final _prompt = TextEditingController();
   String? _agent;
+  bool _separate = false;
   bool _starting = false;
 
   @override
@@ -168,11 +169,11 @@ class _TasksTabState extends ConsumerState<_TasksTab> with AutomaticKeepAliveCli
     }
     setState(() => _starting = true);
     final choice = resolveChoice(agent, remembered?.byAgent[agent.id]);
+    final store = ref.read(bridgeStoreProvider.notifier);
     try {
-      final sessionId = await ref
-          .read(bridgeStoreProvider.notifier)
-          .newSession(
-            cwd: widget.path,
+      final cwd = _separate ? await store.gitWorktreeAdd(widget.path, name: text.split('\n').first) : widget.path;
+      final sessionId = await store.newSession(
+            cwd: cwd,
             agent: agent.id,
             backend: choice.backend,
             model: choice.model,
@@ -285,6 +286,23 @@ class _TasksTabState extends ConsumerState<_TasksTab> with AutomaticKeepAliveCli
                         mainAxisSize: MainAxisSize.min,
                         children: [Text(agent.title), const Icon(Icons.arrow_drop_down, size: 18)],
                       ),
+                    ),
+                  ),
+                if (state.features.files.write && !isSeparateCopy(widget.path))
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: FilterChip(
+                      tooltip: S.separateCopyHelp,
+                      label: Text(S.separateCopy),
+                      selected: _separate,
+                      onSelected: (value) {
+                        setState(() => _separate = value);
+                        if (value) {
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(SnackBar(content: Text(S.separateCopyHelp)));
+                        }
+                      },
                     ),
                   ),
                 for (final job in ReadyJob.builtIn)

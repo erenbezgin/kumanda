@@ -12,6 +12,7 @@ import 'state/app_settings.dart';
 import 'state/bridge_store.dart';
 import 'state/providers.dart';
 import 'state/terminal_controller.dart';
+import 'ui/guide_screen.dart';
 import 'ui/home_shell.dart';
 import 'ui/pairing_screen.dart';
 import 'ui/session_screen.dart';
@@ -81,7 +82,11 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
   @override
   Widget build(BuildContext context) {
     final pairing = ref.watch(pairingProvider);
-    final themeMode = ref.watch(appSettingsProvider.select((s) => s.value?.themeMode)) ?? ThemeMode.system;
+    final settings = ref.watch(appSettingsProvider).value;
+    final themeMode = settings?.themeMode ?? ThemeMode.system;
+    S.language =
+        settings?.language ??
+        (WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'tr' ? AppLanguage.tr : AppLanguage.en);
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: S.appTitle,
@@ -89,7 +94,11 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: themeMode,
+      // Texts are read while building, so a new language builds everything again.
+      key: ValueKey(S.language),
       home: switch (pairing) {
+        _ when settings == null => const Scaffold(body: Center(child: CircularProgressIndicator())),
+        _ when !settings.guideSeen => const GuideScreen(),
         AsyncData(value: null) || AsyncError() => const PairingScreen(),
         AsyncData() => const HomeShell(),
         _ => const Scaffold(body: Center(child: CircularProgressIndicator())),
