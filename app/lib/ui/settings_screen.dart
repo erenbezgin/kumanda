@@ -9,8 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/strings.dart';
 import '../notifications/notification_platform.dart';
 import '../state/app_settings.dart';
+import '../state/bridge_store.dart';
 import '../state/notification_settings.dart';
 import '../state/providers.dart';
+import 'connection_diagnosis_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -67,6 +69,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (enabled && _status.needsNotificationPermission && !_status.notificationsGranted) {
       await _requestPermission();
     }
+  }
+
+  Future<void> _forgetPairing() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(S.forgetPairing),
+        content: const Text(S.forgetPairingQuestion),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.forget)),
+        ],
+      ),
+    );
+    if (confirmed ?? false) await ref.read(pairingProvider.notifier).forget();
   }
 
   @override
@@ -160,6 +177,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
             ),
           ],
+          _SectionTitle(S.computerSection),
+          if (ref.watch(pairingProvider).value case final pairing?)
+            ListTile(
+              leading: const Icon(Icons.computer),
+              title: Text((ref.watch(bridgeStatusProvider).address ?? pairing.primary).label),
+              subtitle: Text(
+                S.connectedTo(
+                  (ref.watch(bridgeStatusProvider).address ?? pairing.primary).label,
+                  ref.watch(bridgeStoreProvider.select((s) => s.bridgeVersion)),
+                  tailscale: (ref.watch(bridgeStatusProvider).address ?? pairing.primary).isTailscale,
+                ),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const ConnectionDiagnosisScreen()),
+              ),
+            ),
+          ListTile(
+            leading: Icon(Icons.link_off, color: theme.colorScheme.error),
+            title: const Text(S.forgetPairing),
+            onTap: _forgetPairing,
+          ),
+          const SizedBox(height: 24),
         ],
       ),
     );

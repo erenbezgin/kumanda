@@ -20,7 +20,10 @@ import 'widgets/session_options.dart';
 import 'widgets/shared_folder_warning.dart';
 
 class NewSessionSheet extends ConsumerStatefulWidget {
-  const NewSessionSheet({super.key});
+  const NewSessionSheet({super.key, this.initialPath});
+
+  /// The folder already chosen, or null to start at the allowed ones.
+  final String? initialPath;
 
   @override
   ConsumerState<NewSessionSheet> createState() => _NewSessionSheetState();
@@ -42,7 +45,7 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
   void initState() {
     super.initState();
     _agent = _firstAvailable(ref.read(bridgeStoreProvider).agents);
-    _open(null);
+    _open(widget.initialPath);
     ref.read(sessionChoicesProvider.future).then((remembered) {
       if (!mounted) return;
       setState(() {

@@ -161,7 +161,7 @@ abstract final class S {
   static String get seeChanges => _t('Değişenlere bak', 'See changes');
   static String get copy => _t('Kopyala', 'Copy');
   static String get copied => _t('Kopyalandı.', 'Copied.');
-  static String get continueHint => _t('Yaz ya da mikrofona dokunup söyle…', 'Type, or tap the microphone and speak…');
+  static String get continueHint => _t('Devam et…', 'Continue…');
 
   // ------------------------------------------------------------- voice
   static String get speak => _t('Konuşarak yaz', 'Dictate');
@@ -203,6 +203,8 @@ abstract final class S {
       _t('Bu projede henüz iş yok. Aşağıya yaz ya da hazır işlerden birine dokun.', 'No tasks here yet. Write one below or tap a ready-made one.');
   static String get newTaskHint => _t('Ne yapılsın?', 'What should be done?');
   static String get readyJobs => _t('Hazır işler', 'Ready-made tasks');
+  static String get computerSection => _t('Bilgisayar', 'Computer');
+  static String get moreOptions => _t('Diğer seçenekler…', 'More options…');
   static String get addJob => _t('Ekle', 'Add');
   static String get jobNameLabel => _t('Kısa ad', 'Short name');
   static String get jobTextLabel => _t('Ajana ne söylensin?', 'What should the agent be told?');

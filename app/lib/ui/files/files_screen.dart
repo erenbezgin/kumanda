@@ -23,9 +23,12 @@ import 'file_transfer.dart';
 import 'file_write_banner.dart';
 
 class FilesScreen extends ConsumerStatefulWidget {
-  const FilesScreen({super.key, this.initialPath});
+  const FilesScreen({super.key, this.initialPath, this.embedded = false});
 
   final String? initialPath;
+
+  /// Inside a project's tab: no title and back arrow of its own.
+  final bool embedded;
 
   @override
   ConsumerState<FilesScreen> createState() => _FilesScreenState();
@@ -379,6 +382,7 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

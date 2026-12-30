@@ -12,7 +12,7 @@ import 'package:kumanda/state/pairing_storage.dart';
 import 'package:kumanda/state/providers.dart';
 import 'package:kumanda/state/terminal_controller.dart';
 import 'package:kumanda/state/terminal_settings.dart';
-import 'package:kumanda/ui/sessions_screen.dart';
+import 'package:kumanda/ui/home_shell.dart';
 import 'package:kumanda/ui/terminal/terminal_screen.dart';
 import 'package:xterm/xterm.dart';
 
@@ -248,7 +248,7 @@ void main() {
     expect(find.text('Terminal için Android 11 gerekir'), findsOneWidget);
   });
 
-  terminalTest('sessions screen shows terminal icon button next to files button', (
+  terminalTest('the terminal is one tap away in the bottom bar', (
     tester,
   ) async {
     final container = ProviderContainer(
@@ -267,12 +267,14 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(home: SessionsScreen()),
+        child: const MaterialApp(home: HomeShell()),
       ),
     );
     await _pumpTicks(tester);
 
-    expect(find.byTooltip(S.filesTitle), findsOneWidget);
-    expect(find.byTooltip(S.terminalTitle), findsOneWidget);
+    expect(find.text(S.navProjects), findsOneWidget);
+    await tester.tap(find.text(S.terminalTitle));
+    await _pumpTicks(tester);
+    expect(find.byType(TerminalScreen), findsOneWidget);
   });
 }

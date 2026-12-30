@@ -9,17 +9,38 @@ import '../../protocol/models.dart';
 import '../../state/bridge_store.dart';
 import '../format.dart';
 
-Future<String?> showTerminalFolderPicker(BuildContext context) =>
+Future<String?> showTerminalFolderPicker(BuildContext context) => _show(
+  context,
+  const _TerminalFolderPickerSheet(
+    title: S.terminalPickFolderTitle,
+    note: S.terminalPickFolderNote,
+    icon: Icons.terminal,
+    action: S.terminalOpenHere,
+  ),
+);
+
+/// Any folder inside the allowed ones.
+Future<String?> showFolderPicker(BuildContext context) => _show(
+  context,
+  _TerminalFolderPickerSheet(title: S.pickFolderTitle, icon: Icons.check, action: S.pickThisFolder),
+);
+
+Future<String?> _show(BuildContext context, Widget sheet) =>
     showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => const _TerminalFolderPickerSheet(),
+      builder: (_) => sheet,
     );
 
 class _TerminalFolderPickerSheet extends ConsumerStatefulWidget {
-  const _TerminalFolderPickerSheet();
+  const _TerminalFolderPickerSheet({required this.title, required this.icon, required this.action, this.note});
+
+  final String title;
+  final String? note;
+  final IconData icon;
+  final String action;
 
   @override
   ConsumerState<_TerminalFolderPickerSheet> createState() =>
@@ -64,14 +85,16 @@ class _TerminalFolderPickerSheetState extends ConsumerState<_TerminalFolderPicke
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(S.terminalPickFolderTitle, style: theme.textTheme.titleLarge),
-            const SizedBox(height: 6),
-            Text(
-              S.terminalPickFolderNote,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            Text(widget.title, style: theme.textTheme.titleLarge),
+            if (widget.note case final note?) ...[
+              const SizedBox(height: 6),
+              Text(
+                note,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
             Text(path ?? S.allowedFolders, style: theme.textTheme.bodyMedium),
             if (listing != null && !listing.isRootList)
@@ -102,8 +125,8 @@ class _TerminalFolderPickerSheetState extends ConsumerState<_TerminalFolderPicke
               onPressed: path != null && !_loading
                   ? () => Navigator.of(context).pop(path)
                   : null,
-              icon: const Icon(Icons.terminal),
-              label: Text(path == null ? S.pickFolderFirst : S.terminalOpenHere),
+              icon: Icon(widget.icon),
+              label: Text(path == null ? S.pickFolderFirst : widget.action),
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             ),
           ],

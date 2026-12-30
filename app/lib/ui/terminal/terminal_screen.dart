@@ -27,7 +27,10 @@ import 'terminal_quick_commands_sheet.dart';
 import 'terminal_warning.dart';
 
 class TerminalScreen extends ConsumerStatefulWidget {
-  const TerminalScreen({super.key, this.readClipboard});
+  const TerminalScreen({super.key, this.readClipboard, this.folder});
+
+  /// Opened from a project: a terminal starts here as soon as it is unlocked.
+  final String? folder;
 
   /// Injectable clipboard reader for tests.
   final Future<String?> Function()? readClipboard;
@@ -39,6 +42,13 @@ class TerminalScreen extends ConsumerStatefulWidget {
 class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   final _terminalFocusNode = FocusNode();
   final _inputKey = GlobalKey<TerminalInputState>();
+  bool _openedFolder = false;
+
+  void _openFolderOnce() {
+    if (_openedFolder || widget.folder == null || !ref.read(terminalControllerProvider).unlocked) return;
+    _openedFolder = true;
+    unawaited(_openNewTab());
+  }
 
   @override
   void initState() {
@@ -46,6 +56,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(ref.read(terminalControllerProvider.notifier).ensureKeyStatus());
+        _openFolderOnce();
       }
     });
   }
@@ -77,7 +88,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     }
     final warningOk = await _ensureWarningAccepted();
     if (!warningOk || !mounted) return;
-    final cwd = await showTerminalFolderPicker(context);
+    final cwd = widget.folder ?? await showTerminalFolderPicker(context);
     if (cwd == null || !mounted) return;
     await ref.read(terminalControllerProvider.notifier).openTab(cwd);
   }
@@ -208,6 +219,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(terminalControllerProvider.select((s) => s.unlocked), (_, unlocked) {
+      if (unlocked) _openFolderOnce();
+    });
     final theme = Theme.of(context);
     final features = ref.watch(bridgeStoreProvider.select((s) => s.features.terminal));
     final connected = ref.watch(bridgeStatusProvider.select((s) => s.isConnected));

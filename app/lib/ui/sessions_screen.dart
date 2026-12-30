@@ -1,4 +1,4 @@
-/// Home screen once paired: pending approvals, active and finished sessions.
+/// Every session there has been: pending approvals, active and finished.
 library;
 
 import 'package:flutter/material.dart';
@@ -8,12 +8,8 @@ import '../l10n/strings.dart';
 import '../protocol/models.dart';
 import '../state/bridge_store.dart';
 import '../state/providers.dart';
-import 'files/files_screen.dart';
 import 'format.dart';
-import 'new_session_sheet.dart';
 import 'session_screen.dart';
-import 'settings_screen.dart';
-import 'terminal/terminal_screen.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/connection_banner.dart';
 
@@ -23,36 +19,6 @@ class SessionsScreen extends ConsumerWidget {
   static void open(BuildContext context, String sessionId) => Navigator.of(context).push(
     MaterialPageRoute<void>(builder: (_) => SessionScreen(sessionId: sessionId)),
   );
-
-  Future<void> _newSession(BuildContext context, WidgetRef ref) async {
-    if (!ref.read(bridgeStatusProvider).isConnected) {
-      showError(context, S.errorNotConnected);
-      return;
-    }
-    final sessionId = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => const NewSessionSheet(),
-    );
-    if (sessionId != null && context.mounted) open(context, sessionId);
-  }
-
-  Future<void> _forgetPairing(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text(S.forgetPairing),
-        content: const Text(S.forgetPairingQuestion),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.forget)),
-        ],
-      ),
-    );
-    if (confirmed ?? false) await ref.read(pairingProvider.notifier).forget();
-  }
 
   Future<void> _refresh(BuildContext context, WidgetRef ref) async {
     try {
@@ -75,40 +41,7 @@ class SessionsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(S.sessionsTitle),
-        actions: [
-          IconButton(
-            tooltip: S.filesTitle,
-            icon: const Icon(Icons.folder_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const FilesScreen()),
-            ),
-          ),
-          IconButton(
-            tooltip: S.terminalTitle,
-            icon: const Icon(Icons.terminal),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const TerminalScreen()),
-            ),
-          ),
-          IconButton(
-            tooltip: S.settingsTitle,
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
-          ),
-          PopupMenuButton<String>(
-            onSelected: (choice) => switch (choice) {
-              'refresh' => _refresh(context, ref),
-              _ => _forgetPairing(context, ref),
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'refresh', child: Text(S.refresh)),
-              PopupMenuItem(value: 'forget', child: Text(S.forgetPairing)),
-            ],
-          ),
-        ],
+        title: Text(S.history),
       ),
       body: Column(
         children: [
@@ -147,11 +80,6 @@ class SessionsScreen extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _newSession(context, ref),
-        icon: const Icon(Icons.add),
-        label: const Text(S.newSession),
       ),
     );
   }
@@ -227,7 +155,7 @@ class _SessionTile extends StatelessWidget {
         : null;
     return ListTile(
       leading: AgentAvatar(session.agent, enabled: session.isOpen),
-      title: Text(folderName(session.cwd)),
+      title: Text(session.title ?? folderName(session.cwd), maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         '${[agentTitle, if (sessionOptionsText(state, session).isNotEmpty) sessionOptionsText(state, session)].join(' · ')}'
         ' · $stateText · ${relativeTime(session.createdAt, now)}\n${session.cwd}',

@@ -12,9 +12,9 @@ import 'state/app_settings.dart';
 import 'state/bridge_store.dart';
 import 'state/providers.dart';
 import 'state/terminal_controller.dart';
+import 'ui/home_shell.dart';
 import 'ui/pairing_screen.dart';
 import 'ui/session_screen.dart';
-import 'ui/sessions_screen.dart';
 import 'ui/theme.dart';
 
 class KumandaApp extends ConsumerStatefulWidget {
@@ -91,7 +91,7 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
       themeMode: themeMode,
       home: switch (pairing) {
         AsyncData(value: null) || AsyncError() => const PairingScreen(),
-        AsyncData() => const SessionsScreen(),
+        AsyncData() => const HomeShell(),
         _ => const Scaffold(body: Center(child: CircularProgressIndicator())),
       },
     );

@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../l10n/strings.dart';
+import '../theme.dart';
 
 class SharedFolderWarning extends StatelessWidget {
   const SharedFolderWarning({super.key, required this.agents});
@@ -14,18 +15,18 @@ class SharedFolderWarning extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final status = StatusColors.of(context).waiting;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(color: colors.tertiaryContainer, borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: status.surface, borderRadius: BorderRadius.circular(8)),
       child: Row(
         children: [
-          Icon(Icons.warning_amber_rounded, color: colors.onTertiaryContainer, size: 20),
+          Icon(Icons.warning_amber_rounded, color: status.text, size: 20),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               S.sharedFolderWarning(agents),
-              style: theme.textTheme.bodySmall?.copyWith(color: colors.onTertiaryContainer),
+              style: theme.textTheme.bodySmall?.copyWith(color: status.text),
             ),
           ),
         ],

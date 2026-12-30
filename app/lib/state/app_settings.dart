@@ -7,23 +7,57 @@ import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../l10n/strings.dart';
 import '../protocol/json.dart';
 
+/// A request the user gives often, one tap away in every project.
+class ReadyJob {
+  const ReadyJob({required this.name, required this.text});
+
+  final String name;
+  final String text;
+
+  static List<ReadyJob> get builtIn => [
+    ReadyJob(name: S.jobTests, text: S.jobTestsText),
+    ReadyJob(name: S.jobBugs, text: S.jobBugsText),
+    ReadyJob(name: S.jobWhat, text: S.jobWhatText),
+    ReadyJob(name: S.jobExplain, text: S.jobExplainText),
+  ];
+}
+
 class AppSettings {
-  const AppSettings({this.themeMode = ThemeMode.system, this.guideSeen = false});
+  const AppSettings({this.themeMode = ThemeMode.system, this.guideSeen = false, this.jobs = const []});
 
   factory AppSettings.fromJson(Json json) => AppSettings(
     themeMode: ThemeMode.values.asNameMap()[optString(json, 'theme')] ?? ThemeMode.system,
     guideSeen: optBool(json, 'guideSeen') ?? false,
+    jobs: [
+      for (final job in optList(json, 'jobs'))
+        if (job is Json && job['name'] is String && job['text'] is String)
+          ReadyJob(name: job['name']! as String, text: job['text']! as String),
+    ],
   );
 
   final ThemeMode themeMode;
   final bool guideSeen;
 
-  AppSettings copyWith({ThemeMode? themeMode, bool? guideSeen}) =>
-      AppSettings(themeMode: themeMode ?? this.themeMode, guideSeen: guideSeen ?? this.guideSeen);
+  /// The user's own, besides [ReadyJob.builtIn].
+  final List<ReadyJob> jobs;
 
-  Json toJson() => {'theme': themeMode.name, 'guideSeen': guideSeen};
+  AppSettings copyWith({ThemeMode? themeMode, bool? guideSeen, List<ReadyJob>? jobs}) => AppSettings(
+    themeMode: themeMode ?? this.themeMode,
+    guideSeen: guideSeen ?? this.guideSeen,
+    jobs: jobs ?? this.jobs,
+  );
+
+  Json toJson() => {
+    'theme': themeMode.name,
+    'guideSeen': guideSeen,
+    if (jobs.isNotEmpty)
+      'jobs': [
+        for (final job in jobs) {'name': job.name, 'text': job.text},
+      ],
+  };
 }
 
 abstract interface class AppSettingsStorage {
@@ -85,6 +119,11 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   AppSettings get _current => state.value ?? const AppSettings();
 
   Future<void> setThemeMode(ThemeMode mode) => _save(_current.copyWith(themeMode: mode));
+
+  Future<void> addJob(ReadyJob job) => _save(_current.copyWith(jobs: [..._current.jobs, job]));
+
+  Future<void> removeJob(ReadyJob job) =>
+      _save(_current.copyWith(jobs: [for (final other in _current.jobs) if (!identical(other, job)) other]));
 
   Future<void> setGuideSeen({bool seen = true}) => _save(_current.copyWith(guideSeen: seen));
 }
