@@ -155,6 +155,9 @@ onay istekleri, ardından canlı akış.
 | `git/status` | `path`: repo ya da içindeki klasör | bölüm 3.1 | `-32001`, `-32006`, `-32007` | uzantı |
 | `git/log` | `path`, `limit?` (1–200, varsayılan 50), `skip?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
 | `git/diff` | `path`, `commit?`, `file?` | bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32602` | uzantı |
+| `git/commit` | `path`, `files`: `git/status` yolları (1–1000), `message`, `head`: görülen `head` ya da `null` | `{root, commit}`; bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32008`, `-32010`, `-32011`, `-32602` | uzantı; dosya yazma açıkken |
+| `git/worktree_add` | `path`, `name?` | `{path, branch, root}`; bölüm 3.1 | `-32001`, `-32006`, `-32007`, `-32008` | uzantı; dosya yazma açıkken |
+| `git/worktree_remove` | `path`: ayrı kopyanın klasörü | `{root}` | `-32001`, `-32006`, `-32007`, `-32008`, `-32602` | uzantı; dosya yazma açıkken |
 | `session/set_approval_mode` | `sessionId`, `mode`, `duration?` | `{mode, duration, expiresAt}` | `-32002`, `-32602` | uzantı, bölüm 3.2 |
 | `verification/run` | `sessionId` | `{state, command, exitCode, durationMs, tail}` | `-32002`, `-32003`, `-32602` | uzantı |
 | `presence/set` | `atPc`: bool | `{atPc}` | `-32600`, `-32602` | uzantı |
@@ -259,6 +262,15 @@ kapalıdır, isteğe bağlı kilitler alınmaz. Hiçbir yöntem repoyu değişti
 `modified`, `added`, `deleted`, `renamed`, `copied`, `typechange`, `conflicted`,
 `untracked`. Sayılar `HEAD`'e göre (staged + unstaged); takip edilmeyen küçük metin
 dosyalarında satır sayısı. En fazla 1000 dosya (`truncated`).
+
+**`git/commit`**, **`git/worktree_add`**, **`git/worktree_remove`** — "dosya yazma"
+bilgisayardan açılmadıysa `-32008`. Commit yalnız `files` içindekileri alır (başka
+sahnelenmiş dosya girmez); biri bile gizliyse hepsi reddedilir (`-32011`); `head`
+değiştiyse ya da dosya artık değişmemişse `-32010`. Buradan **hiçbir git hook'u
+çalışmaz**: commit hook'u olan depoda commit yapılmaz, `-32007` döner. Push yoktur.
+Ayrı kopya `<repo>/.kumanda/<ad>` klasöründe, `kumanda/<ad>` dalında açılır ve commit
+edilmemiş değişiklikleri içermez; commit edilmemiş işi ya da açık oturumu varken
+silinmez, silinince dalı kalır.
 
 **`git/log`** → `{root, commits, hasMore}`. `commits[]` (en yeniden eskiye):
 `{hash, shortHash, author, authoredAt, committedAt, parents, subject, files, additions,

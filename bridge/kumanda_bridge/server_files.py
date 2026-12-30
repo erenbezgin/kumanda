@@ -12,8 +12,9 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from . import files
+from . import files, gitview, gitwrite
 from . import schema as s
+from .config import is_path_allowed
 from .server_common import Operation, operation
 
 if TYPE_CHECKING:
@@ -203,7 +204,46 @@ def handlers(client: ClientConnection) -> dict[str, Handler]:
                 features.uploading.get(conn_id, {}).pop(upload_id, None)
             return {}
 
+    # ----------------------------------------------------------- git changes
+
+    async def repository(action: str, params: dict[str, Any], work: Callable[[str, str], Any]) -> Any:
+        git = gitview.find_git()
+        if git is None:
+            raise s.RpcError(s.GIT_FAILED, "git bulunamadı (PATH'te yok)")
+        path = _string(params, "path")
+        with operation(audit, action, conn_id, path) as op:
+            require()
+            op.start()
+            try:
+                async with features.git_lock:  # one change at a time: git locks its index
+                    return await change(lambda: work(git, gitview.repo_root(git, path, ctx.roots)))
+            except gitview.NotARepository as e:
+                raise s.RpcError(s.NOT_A_REPOSITORY, str(e)) from e
+            except gitview.GitError as e:
+                raise s.RpcError(s.GIT_FAILED, str(e)) from e
+
+    async def git_commit(params: dict[str, Any]) -> Any:
+        return await repository(s.M_GIT_COMMIT, params, lambda git, root: gitwrite.commit(
+            git, root, files=params.get("files"), message=params.get("message"), head=params.get("head"), ctx=ctx))
+
+    async def worktree_add(params: dict[str, Any]) -> Any:
+        return await repository(s.M_GIT_WORKTREE_ADD, params, lambda git, root: gitwrite.add_worktree(
+            git, root, params.get("name")))
+
+    async def worktree_remove(params: dict[str, Any]) -> Any:
+        in_use = client.bridge.manager.open_folders()  # read here, on the event loop
+
+        def work(git: str, root: str) -> Any:
+            if any(is_path_allowed(folder, [root]) for folder in in_use):
+                raise gitview.GitError("Bu kopyada açık bir oturum var; önce onu kapat.")
+            return gitwrite.remove_worktree(git, root)
+
+        return await repository(s.M_GIT_WORKTREE_REMOVE, params, work)
+
     return {
+        s.M_GIT_COMMIT: git_commit,
+        s.M_GIT_WORKTREE_ADD: worktree_add,
+        s.M_GIT_WORKTREE_REMOVE: worktree_remove,
         s.M_FILES_LIST: list_,
         s.M_FILES_STAT: stat,
         s.M_FILES_READ: read,

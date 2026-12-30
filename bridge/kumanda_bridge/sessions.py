@@ -295,6 +295,11 @@ class SessionManager:
             self._turn_status.pop(session_id, None)
             self._mark_closed(session_id, CLOSED_AGENT_EXITED)
 
+    def open_folders(self) -> list[str]:
+        """Where the open sessions run."""
+        records = (self.store.get_session(session_id) for session_id in self._sessions)
+        return [record["cwd"] for record in records if record]
+
     def prompt(self, session_id: str, text: str) -> asyncio.Future[dict[str, Any]]:
         session = self._get(session_id)
         future = session.submit_prompt(text)  # raises SessionBusy / SessionClosed

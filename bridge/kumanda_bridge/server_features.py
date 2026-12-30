@@ -52,6 +52,7 @@ class Features:
         self.uploading: dict[str, dict[str, str]] = {}  # connection -> uploadId -> target path
         # Every upload call, including the cleanups, runs under this lock.
         self.upload_lock = asyncio.Lock()
+        self.git_lock = asyncio.Lock()
         self._disk_slots = asyncio.Semaphore(DISK_WORKERS)
         self._uploads: Any = None
         self._tasks: list[asyncio.Task[None]] = []

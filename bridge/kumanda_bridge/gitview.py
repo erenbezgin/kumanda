@@ -22,6 +22,7 @@ All functions are blocking; the server calls them in a worker thread.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -78,20 +79,29 @@ def find_git() -> str | None:
 
 
 def run_git(git: str, args: Sequence[str], cwd: str, *, timeout: float = GIT_TIMEOUT_SECONDS,
-            max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[bytes, bool]:
-    """Run ``git <safe config> <args>`` in ``cwd``; returns ``(stdout, truncated)``."""
+            max_bytes: int = MAX_OUTPUT_BYTES, stdin: bytes | None = None) -> tuple[bytes, bool]:
+    """Run ``git <safe config> <args>`` in ``cwd``; returns ``(stdout, truncated)``.
+
+    ``stdin`` is for path lists, which git reads whole before it writes anything.
+    """
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat", "PAGER": "cat"})
     env.pop("GIT_EXTERNAL_DIFF", None)
     try:
         proc = subprocess.Popen(
-            [git, *_SAFE_CONFIG, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            [git, *_SAFE_CONFIG, *args], cwd=cwd, env=env, 
+            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as e:
         raise GitError(f"git çalıştırılamadı: {e}") from e
     stderr: list[bytes] = []
     reader = threading.Thread(target=lambda: stderr.append(proc.stderr.read() if proc.stderr else b""), daemon=True)
     reader.start()
+    if stdin is not None and proc.stdin is not None:
+        with contextlib.suppress(OSError):  # git ended early; its exit code tells why
+            proc.stdin.write(stdin)
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
     chunks: list[bytes] = []
     size, truncated = 0, False
     deadline = time.monotonic() + timeout
