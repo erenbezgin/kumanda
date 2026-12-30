@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 
 from . import __version__
 from . import schema as s
-from . import server_files, server_terminal
+from . import conversations, server_files, server_terminal
 from .agents import AGENT_IDS
 from .catalog import ModelCatalog, agents_json
 from .config import Config, PathNotAllowed, list_folders
@@ -185,6 +185,8 @@ class ClientConnection:
             s.M_SESSION_CLOSE: self._session_close,
             s.M_SESSION_LIST: self._session_list,
             s.M_SESSION_HISTORY: self._session_history,
+            s.M_CONVERSATIONS_LIST: self._conversations_list,
+            s.M_CONVERSATIONS_READ: self._conversations_read,
             s.M_FOLDERS_LIST: self._folders_list,
             s.M_AGENTS_LIST: self._agents_list,
             s.M_IDE_OPEN: self._ide_open,
@@ -384,9 +386,13 @@ class ClientConnection:
         if agent not in AGENT_IDS:
             raise s.RpcError(s.INVALID_PARAMS, f"unknown agent {agent!r}; supported: {', '.join(AGENT_IDS)}")
         backend, model, effort = session_options(params)
+        cwd, resume = params.get("cwd"), params.get("resume")
+        if resume is not None:  # the conversation decides the folder, not the client
+            info = await self._conversation(lambda base, roots: conversations.find(base, resume, roots)[1])
+            cwd = info["cwd"]
         try:
-            return await self.bridge.manager.new_session(params.get("cwd"), agent, backend=backend, model=model,
-                                                         effort=effort)
+            return await self.bridge.manager.new_session(cwd, agent, backend=backend, model=model, effort=effort,
+                                                         resume=resume)
         except InvalidSessionOption as e:
             raise s.RpcError(s.INVALID_PARAMS, str(e)) from e
         except PathNotAllowed as e:
@@ -473,6 +479,27 @@ class ClientConnection:
         except SessionNotFound as e:
             raise s.RpcError(s.SESSION_NOT_FOUND, "unknown session") from e
         return {"events": events, "hasMore": has_more}
+
+    async def _conversation(self, view: Callable[[Any, Any], Any]) -> Any:
+        try:
+            return await asyncio.to_thread(view, conversations.default_dir(), self.bridge.config.allowed_roots)
+        except conversations.ConversationNotFound as e:
+            raise s.RpcError(s.SESSION_NOT_FOUND, str(e)) from e
+        except OSError as e:
+            raise s.RpcError(s.INTERNAL_ERROR, "konuşma okunamadı") from e
+
+    async def _conversations_list(self, params: dict[str, Any]) -> Any:
+        own = frozenset(r["agent_session_id"] for r in self.bridge.store.list_sessions(1000) if r["agent_session_id"])
+        return {"conversations": await self._conversation(
+            lambda base, roots: conversations.list_conversations(base, roots, skip=own))}
+
+    async def _conversations_read(self, params: dict[str, Any]) -> Any:
+        before, after = params.get("before"), params.get("after")
+        for value in (before, after):
+            if value is not None and not _is_int(value, minimum=0):
+                raise s.RpcError(s.INVALID_PARAMS, "before and after must be non-negative integers")
+        return await self._conversation(lambda base, roots: conversations.read(
+            base, params.get("conversationId"), roots, before=before, after=after))
 
     async def _agents_list(self, params: dict[str, Any]) -> Any:
         """Fresh statuses; with ``refresh: true`` waits for the model lists to be fetched again."""

@@ -70,6 +70,7 @@ class Launch:
     backend: Backend
     model: str | None = None  # None: the backend's own default
     effort: str | None = None
+    resume: str | None = None  # Claude only: continue a copy of this conversation
 
 
 SessionFactory = Callable[["SessionManager", str, str, Launch], AgentSession]
@@ -105,6 +106,7 @@ def agent_session_factory(manager: SessionManager, session_id: str, cwd: str, la
         cli_path=command[0] if command else manager.cli_path,
         setting_sources=manager.config.setting_sources,
         permission_mode=manager.config.permission_mode,
+        resume=launch.resume,
         **common,
     )
 
@@ -247,6 +249,7 @@ class SessionManager:
         backend: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        resume: str | None = None,
     ) -> dict[str, Any]:
         real_cwd = resolve_session_cwd(cwd, self.config.allowed_roots)  # raises PathNotAllowed
         status = self.registry.get(agent, fresh=True)
@@ -258,12 +261,14 @@ class SessionManager:
             raise InvalidSessionOption(f"unknown backend {backend!r} for {agent}; supported: {known}")
         if effort and chosen.id == GEMINI_CLI:
             raise InvalidSessionOption("Gemini CLI has no effort setting")
+        if resume and agent != CLAUDE:
+            raise InvalidSessionOption("only Claude conversations can be continued")
         if not chosen.available:
             raise AgentStartError(chosen.message)
         session_id = f"sess_{uuid.uuid4().hex}"
         self.store.create_session(session_id, agent, real_cwd, s.utc_now(), backend=chosen.id, model=model,
                                   effort=effort)
-        session = self._factory(self, session_id, real_cwd, Launch(agent, chosen, model, effort))
+        session = self._factory(self, session_id, real_cwd, Launch(agent, chosen, model, effort, resume))
         self._sessions[session_id] = session
         try:
             await session.start()
@@ -276,7 +281,8 @@ class SessionManager:
             session.task.add_done_callback(lambda _t: self._on_runner_exit(session_id))
         record = self.store.get_session(session_id) or {}
         options = {"backend": chosen.id, "model": record.get("model"), "effort": effort}
-        self._set_state(session_id, s.STATE_IDLE, agent=agent, cwd=real_cwd, **options)
+        origin = {"resumedFrom": resume} if resume else {}
+        self._set_state(session_id, s.STATE_IDLE, agent=agent, cwd=real_cwd, **options, **origin)
         log.info("session %s (%s via %s, model %s, effort %s) started in %s", session_id, agent, chosen.id,
                  options["model"] or "default", effort or "default", real_cwd)
         return {"sessionId": session_id, "cwd": real_cwd, **options}

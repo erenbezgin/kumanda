@@ -72,10 +72,12 @@ class ClaudeSession:
         on_agent_info: Callable[[Mapping[str, Any]], None] | None = None,
         model: str | None = None,
         effort: str | None = None,
+        resume: str | None = None,
     ):
         self.session_id = session_id
         self.model = model  # None: the CLI's own default
         self.effort = effort
+        self.resume = resume  # a conversation on this PC to go on from
         self.cwd = cwd
         self.cli_path = cli_path
         self.setting_sources = list(setting_sources)
@@ -115,6 +117,8 @@ class ClaudeSession:
             stderr=self._on_stderr,
             model=self.model,
             effort=self.effort,  # type: ignore[arg-type]
+            resume=self.resume,
+            fork_session=self.resume is not None,  # the original stays as it is, someone may be using it
         )
 
     async def _watch_spawn(self, client: ClaudeSDKClient) -> None:

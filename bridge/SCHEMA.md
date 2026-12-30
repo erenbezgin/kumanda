@@ -183,6 +183,19 @@ Ayrıntılar:
   karakteri, yoksa `null`) ve `lastTurn` döner: `{status, endedAt, durationMs, changedFiles,
   verification}` ya da biten iş yoksa `null`. `verification` yalnız o işten sonraki kontrolün
   durumudur (`passed`, `failed`...), yoksa `null`.
+- **`conversations/list`** → `{conversations: [{conversationId, cwd, title, updatedAt, active}]}`:
+  bilgisayardaki Claude Code konuşmaları (masaüstü uygulaması, terminal, IDE), en yeni 30.
+  Yalnız `allowed_roots` içinde başlamış olanlar listelenir; köprünün kendi oturumları
+  listelenmez. `active`: son 2 dakikada yazılmış.
+- **`conversations/read`** `{conversationId, before?, after?}` → aynı alanlar ve `{items, start, end,
+  hasMore}`. `items`: `{id, role: user|agent|tool, text, ts, tool?, voice?}`. Konumsuz istek son
+  sayfayı, `before: start` bir önceki sayfayı, `after: end` o andan sonra yazılanları verir.
+  Araç girdisi, araç çıktısı, düşünme ve sistem metni **gönderilmez**; bilinen gizli bilgi
+  biçimleri maskelenir. Konuşma dosyasına hiçbir şey yazılmaz.
+- **`session/new`** `resume: conversationId` alırsa (yalnız Claude) o konuşmanın **kopyasından**
+  devam eder; klasörü konuşma belirler, istemcinin `cwd` değeri kullanılmaz. Bilgisayardaki
+  asıl konuşma değişmez. İlk `session_state` olayı `resumedFrom` taşır. Bulunamayan ya da
+  izinli klasör dışındaki konuşma `-32002` döner.
 - **`session/prompt`**: `prompt` şimdilik yalnızca `{"type": "text", "text": "..."}`
   bloklarından oluşabilir. Bir oturumda aynı anda tek prompt çalışır, ikincisi
   `-32003` alır. ACP'de olduğu gibi cevap turn bittiğinde gelir. İstemci bu arada
