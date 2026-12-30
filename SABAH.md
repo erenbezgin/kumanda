@@ -12,13 +12,19 @@
 - Dosyalar: gezme, düzenleme, çakışma uyarısı, klasör oluşturma, içerikte arama, indirme, yükleme, Geri Dönüşüm Kutusu'na silme.
 - Terminal: ekran kilidiyle açma, canlı çıktı, Ctrl+C, Tab, yukarı ok, iki sekme, hızlı komut, kopunca kaldığı yerden devam, bilgisayardan kapatınca kapanma.
 
-**Yarım veya denenmedi**
-- Kanıtlı Bitti: testleri geçiyor, gerçek ajanla baştan sona denenmedi.
-- Ada: deneme istemcisi bağlandı ve "bilgisayar başında" bildirimi kabul edildi. Gerçek ajan olaylarıyla denenmedi. Ada penceresi yok.
-- Kurulum dosyası: kuruldu ve terminalsiz çalıştı, ama kaldırınca dosyalar kalıyordu. Düzeltildi; yeni kurulum dosyası üretilip denenmedi.
-- Yeni terminal ve dosya yazma gerçek telefonda denenmedi. 10 dakikalık kilit yalnız testlerle sınandı.
+- Kanıtlı Bitti: gerçek Claude oturumunda, test geçince de kalınca da doğru sonucu gösterdi.
+- Ada bağlantısı: deneme istemcisi aynı oturumun durumunu, onayını ve test sonucunu gördü.
 
-**Güvenlik denetimi (Opus):** terminal ve Kanıtlı Bitti geçti. Dosyalar tek bir git açığı yüzünden kaldı. Açık kapatıldı ve testi yazıldı, ama Opus bu son düzeltmeye bakmadı. Bu yüzden C işi henüz bitmiş sayılmaz.
+**Bilgisayarda denendi:** kurulum dosyası kuruluyor, terminalsiz çalışıyor, kaldırınca program dosyası bırakmıyor.
+
+**Denenmedi veya eksik**
+- Yeni sürüm gerçek telefona kurulmadı. Parmak izi yerine emülatörde PIN kullanıldı.
+- 10 dakikalık terminal kilidi yalnız testlerle sınandı.
+- Ada penceresi yok, yalnız köprü tarafı hazır.
+- Test sürerken başka bir oturum dosya değiştirirse sonuç yine "geçti" görünebilir.
+- Çok uzun yollu dosya içeren klasörler (derin `node_modules` gibi) telefondan silinemez.
+
+**Güvenlik denetimi (Opus):** dosyalar, terminal ve Kanıtlı Bitti geçti.
 
 ## 3. Telefonda denenecekler (yeni sürüm kurulduktan sonra)
 1. Yeni QR ile bir kez eşleştir.
@@ -34,15 +40,15 @@
 - Aynı Windows hesabında çalışan bir ajan, sen telefondan onay verirsen köprü ayarlarını bir komutla değiştirebilir. Bu sınır kabul mü?
 
 ## 5. Kim ne yaptı?
-- Gemini: kodun çoğu, ekranlar, belgeler, ilk bağımsız denetim (Carbon). Haftalık kota %97'den başladı, son bakışta %77 idi (alt sınır %72).
-- Claude: Opus güvenlik tasarımı ve denetimi, Sonnet güvenlik düzeltmeleri, başkan birleştirme ve denemeler. Claude kullanım sınırı doldu; yüzdesi ölçülmedi.
+- Gemini: kodun çoğu, ekranlar, belgeler, ilk bağımsız denetim (Carbon). Haftalık kota %97'den başladı, sonda %72 (alt sınır da %72, yani Gemini'ye yeni iş verilmemeli).
+- Claude: Opus güvenlik tasarımı ve denetimi, Sonnet güvenlik düzeltmeleri, başkan birleştirme ve denemeler. Claude kullanım sınırı bir kez doldu; yüzdesi ölçülmedi.
 
 ## 6. Test sayıları
 | | Başta | Sonda |
 |---|---|---|
 | Köprü | 449 | 787 (3 atlandı) |
-| Uygulama | 163 | 256 |
-| Masaüstü | yok | 54 (son güvenlik düzeltmelerinden önce çalıştı) |
+| Uygulama | 163 | 257 |
+| Masaüstü | yok | 54 |
 
 ## 7. Seçilen özellikler
 - Kanıtlı Bitti: ajan "bitti" deyince köprü senin test komutunu kendisi çalıştırır.
