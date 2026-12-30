@@ -6,7 +6,7 @@ Başlangıç (`main` + `feat/notifications`): köprü 449 test, uygulama 163 tes
 
 | İş | Durum |
 |---|---|
-| A. Bağlantı | **Bitti (emülatörde).** Köprü durup açılınca uygulama 4-7 saniyede kendiliğinden bağlandı, uçak modundan sonra 11 saniyede. Dört arıza doğru gösterildi: bilgisayara ulaşılamıyor, telefonda ağ yok, köprü çalışmıyor (502), hesaba izin yok (403). Gerçek telefonda denenmedi |
+| A. Bağlantı | **Bitti (emülatörde).** Köprü durup açılınca uygulama 4-7 saniyede kendiliğinden bağlandı, uçak modundan sonra 11 saniyede. Dört arıza doğru gösterildi: bilgisayara ulaşılamıyor, telefonda ağ yok, köprü çalışmıyor (502), hesaba izin yok (403). Gerçek telefonda ev ağından, Tailscale üzerinden de bağlandı; mobil veri denenmedi |
 | B. Masaüstü uygulaması | **Bitti.** Son koddan üretilen kurulum dosyası temiz klasöre kuruldu, köprü terminalsiz çalıştı, öldürülünce kendiliğinden açıldı. Kaldırınca program dosyası kalmadı, ayarlar korundu |
 | C. Dosyalar | **Bitti (emülatörde).** Gezme, düzenleme, çakışma uyarısı, klasör oluşturma, arama, indirme, yükleme ve Geri Dönüşüm Kutusu'na silme denendi. Opus denetiminden geçti |
 | D. Terminal | **Bitti (emülatörde).** Gerçek PowerShell, canlı çıktı, Ctrl+C, Tab, ok tuşu, sekmeler, hızlı komut, kopunca devam ve bilgisayardan kapatma denendi. Opus denetiminden geçti |

@@ -18,7 +18,7 @@
 **Bilgisayarda denendi:** kurulum dosyası kuruluyor, terminalsiz çalışıyor, kaldırınca program dosyası bırakmıyor.
 
 **Denenmedi veya eksik**
-- Yeni sürüm gerçek telefona kurulmadı. Parmak izi yerine emülatörde PIN kullanıldı.
+- Yeni sürüm sonradan bilgisayara ve gerçek telefona kuruldu; bağlantı, terminal ve klasör oluşturma çalıştı. Mobil veriyle bağlantı denenmedi.
 - 10 dakikalık terminal kilidi yalnız testlerle sınandı.
 - Ada penceresi yok, yalnız köprü tarafı hazır.
 - Test sürerken başka bir oturum dosya değiştirirse sonuç yine "geçti" görünebilir.
