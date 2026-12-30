@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
     private var fileTransferChannel: FileTransferChannel? = null
     private var terminalKeyChannel: TerminalKeyChannel? = null
+    private var voiceChannel: VoiceChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,9 +41,17 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler(::handleMethodCall)
         fileTransferChannel = FileTransferChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         terminalKeyChannel = TerminalKeyChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        voiceChannel = VoiceChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun onStop() {
+        voiceChannel?.onHidden()
+        super.onStop()
     }
 
     override fun onDestroy() {
+        voiceChannel?.dispose()
+        voiceChannel = null
         terminalKeyChannel?.dispose()
         terminalKeyChannel = null
         fileTransferChannel?.dispose()
@@ -194,6 +203,7 @@ class MainActivity : FlutterActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
+        if (voiceChannel?.onRequestPermissionsResult(requestCode, grantResults) == true) return
         if (requestCode == REQ_POST_NOTIFICATIONS) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingPermissionResult?.success(granted)
