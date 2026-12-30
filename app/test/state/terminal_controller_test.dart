@@ -388,7 +388,7 @@ void main() {
     final socket = bridge.sockets.last;
     welcomeWithTerminal(socket, enabled: true, paired: true);
     await settle();
-    fakeKey.signError = const TerminalKeyException(
+    fakeKey.signError = TerminalKeyException(
       TerminalKeyErrorKind.invalidated,
       S.terminalKeyInvalidated,
     );

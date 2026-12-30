@@ -94,15 +94,17 @@ class _KumandaAppState extends ConsumerState<KumandaApp> {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: themeMode,
-      // Texts are read while building, so a new language builds everything again.
-      key: ValueKey(S.language),
-      home: switch (pairing) {
-        _ when settings == null => const Scaffold(body: Center(child: CircularProgressIndicator())),
-        _ when !settings.guideSeen => const GuideScreen(),
-        AsyncData(value: null) || AsyncError() => const PairingScreen(),
-        AsyncData() => const HomeShell(),
-        _ => const Scaffold(body: Center(child: CircularProgressIndicator())),
-      },
+      // Texts are read while building, so a new language builds the screens again.
+      home: KeyedSubtree(
+        key: ValueKey(S.language),
+        child: switch (pairing) {
+          _ when settings == null => const Scaffold(body: Center(child: CircularProgressIndicator())),
+          _ when !settings.guideSeen => const GuideScreen(),
+          AsyncData(value: null) || AsyncError() => const PairingScreen(),
+          AsyncData() => const HomeShell(),
+          _ => const Scaffold(body: Center(child: CircularProgressIndicator())),
+        },
+      ),
     );
   }
 }

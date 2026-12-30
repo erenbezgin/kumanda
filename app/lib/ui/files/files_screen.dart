@@ -355,7 +355,7 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text(S.deletedToRecycleBin)));
+        ..showSnackBar(SnackBar(content: Text(S.deletedToRecycleBin)));
       await _load(_currentPath);
     } catch (e) {
       if (mounted) {
@@ -438,19 +438,19 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
                     ActionChip(
                       key: const ValueKey('files-new-file-button'),
                       avatar: const Icon(Icons.note_add_outlined, size: 18),
-                      label: const Text(S.newFile),
+                      label: Text(S.newFile),
                       onPressed: _loading ? null : _newFile,
                     ),
                     ActionChip(
                       key: const ValueKey('files-new-folder-button'),
                       avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
-                      label: const Text(S.newFolder),
+                      label: Text(S.newFolder),
                       onPressed: _loading ? null : _newFolder,
                     ),
                     ActionChip(
                       key: const ValueKey('files-upload-button'),
                       avatar: const Icon(Icons.upload_file_outlined, size: 18),
-                      label: const Text(S.upload),
+                      label: Text(S.upload),
                       onPressed: _loading ? null : _upload,
                     ),
                   ],
@@ -491,7 +491,7 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
             child: Text(_error!, textAlign: TextAlign.center),
           ),
           Center(
-            child: TextButton(onPressed: () => _load(_currentPath), child: const Text(S.retry)),
+            child: TextButton(onPressed: () => _load(_currentPath), child: Text(S.retry)),
           ),
         ],
       );
@@ -630,7 +630,7 @@ class _FileEntryTile extends StatelessWidget {
           'download' => onDownload(),
           _ => onDelete(),
         },
-        itemBuilder: (_) => const [
+        itemBuilder: (_) => [
           PopupMenuItem(value: 'download', child: Text(S.download)),
           PopupMenuItem(value: 'delete', child: Text(S.delete)),
         ],

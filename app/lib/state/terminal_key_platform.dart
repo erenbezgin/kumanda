@@ -124,12 +124,12 @@ class MethodChannelTerminalKeyPlatform implements TerminalKeyPlatform {
   @override
   Future<void> importKey(Uint8List key) async {
     if (!_isAndroid) {
-      throw const TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
+      throw TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
     }
     try {
       await _channel.invokeMethod<void>('importKey', {'key': key});
     } on MissingPluginException {
-      throw const TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
+      throw TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
     } on PlatformException catch (e) {
       throw _mapError(e);
     }
@@ -150,7 +150,7 @@ class MethodChannelTerminalKeyPlatform implements TerminalKeyPlatform {
   @override
   Future<Uint8List> sign(Uint8List message, {String? title, String? subtitle}) async {
     if (!_isAndroid) {
-      throw const TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
+      throw TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
     }
     try {
       final mac = await _channel.invokeMethod<Uint8List>('sign', {
@@ -159,11 +159,11 @@ class MethodChannelTerminalKeyPlatform implements TerminalKeyPlatform {
         'subtitle': ?subtitle,
       });
       if (mac == null || mac.isEmpty) {
-        throw const TerminalKeyException(TerminalKeyErrorKind.authFailed, S.terminalKeyError);
+        throw TerminalKeyException(TerminalKeyErrorKind.authFailed, S.terminalKeyError);
       }
       return mac;
     } on MissingPluginException {
-      throw const TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
+      throw TerminalKeyException(TerminalKeyErrorKind.unsupported, S.terminalNeedsAndroid11);
     } on PlatformException catch (e) {
       throw _mapError(e);
     }

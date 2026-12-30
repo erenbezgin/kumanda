@@ -93,12 +93,12 @@ class MethodChannelFileTransferPlatform implements FileTransferPlatform {
 
   Future<T?> _invoke<T>(String method, [Object? arguments]) async {
     if (!_isAndroid) {
-      throw const FileTransferException(S.fileTransferUnsupported);
+      throw FileTransferException(S.fileTransferUnsupported);
     }
     try {
       return await _channel.invokeMethod<T>(method, arguments);
     } on MissingPluginException {
-      throw const FileTransferException(S.fileTransferUnsupported);
+      throw FileTransferException(S.fileTransferUnsupported);
     } on PlatformException catch (e) {
       throw FileTransferException(e.message ?? S.fileTransferFailed);
     }
@@ -117,7 +117,7 @@ class MethodChannelFileTransferPlatform implements FileTransferPlatform {
     final id = result['id'];
     final name = result['name'];
     if (id is! String || id.isEmpty) {
-      throw const FileTransferException(S.fileTransferFailed);
+      throw FileTransferException(S.fileTransferFailed);
     }
     return SaveTarget(id: id, name: name is String && name.isNotEmpty ? name : suggestedName);
   }
@@ -141,7 +141,7 @@ class MethodChannelFileTransferPlatform implements FileTransferPlatform {
     final name = result['name'];
     final size = result['size'];
     if (id is! String || id.isEmpty || name is! String || name.isEmpty || size is! int || size < 0) {
-      throw const FileTransferException(S.fileTransferFailed);
+      throw FileTransferException(S.fileTransferFailed);
     }
     return UploadSource(id: id, name: name, size: size);
   }
@@ -159,7 +159,7 @@ class MethodChannelFileTransferPlatform implements FileTransferPlatform {
   Future<String> finishUploadDigest(String id) async {
     final digest = await _invoke<String>('finishUploadDigest', {'id': id});
     if (digest == null || digest.isEmpty) {
-      throw const FileTransferException(S.fileTransferFailed);
+      throw FileTransferException(S.fileTransferFailed);
     }
     return digest;
   }
@@ -195,7 +195,7 @@ Future<SaveTarget?> downloadFile({
 
     while (true) {
       if (cancel?.cancelled ?? false) {
-        throw const FileTransferException(S.transferCancelled);
+        throw FileTransferException(S.transferCancelled);
       }
       final FileDownloadChunk chunk;
       try {
@@ -211,7 +211,7 @@ Future<SaveTarget?> downloadFile({
         if (changed?.reason == 'gone') rethrow;
         restarts++;
         if (restarts > maxRestarts) {
-          throw const FileTransferException(S.transferFailedRestartLimit);
+          throw FileTransferException(S.transferFailedRestartLimit);
         }
         await platform.resetSaveTarget(dest.id);
         offset = 0;
@@ -221,7 +221,7 @@ Future<SaveTarget?> downloadFile({
       }
 
       if (cancel?.cancelled ?? false) {
-        throw const FileTransferException(S.transferCancelled);
+        throw FileTransferException(S.transferCancelled);
       }
       if (chunk.size > features.maxTransferBytes) {
         throw RpcException(
@@ -233,7 +233,7 @@ Future<SaveTarget?> downloadFile({
 
       final bytes = chunk.decodeBytes();
       if (bytes.isEmpty && !chunk.eof) {
-        throw const FileTransferException(S.transferUnexpectedEof);
+        throw FileTransferException(S.transferUnexpectedEof);
       }
       if (bytes.isNotEmpty) {
         await platform.writeSaveChunk(dest.id, bytes);
@@ -287,12 +287,12 @@ Future<FileWriteResult> uploadFile({
 
     while (true) {
       if (cancel?.cancelled ?? false) {
-        throw const FileTransferException(S.transferCancelled);
+        throw FileTransferException(S.transferCancelled);
       }
       final bytes = await platform.readUploadChunk(source.id, chunkSize);
       if (bytes.isEmpty) break;
       if (offset + bytes.length > source.size) {
-        throw const FileTransferException(S.transferSizeChanged);
+        throw FileTransferException(S.transferSizeChanged);
       }
       final chunk = await store.filesUploadChunk(
         uploadId: begin.uploadId,
@@ -304,10 +304,10 @@ Future<FileWriteResult> uploadFile({
     }
 
     if (offset != source.size) {
-      throw const FileTransferException(S.transferSizeChanged);
+      throw FileTransferException(S.transferSizeChanged);
     }
     if (cancel?.cancelled ?? false) {
-      throw const FileTransferException(S.transferCancelled);
+      throw FileTransferException(S.transferCancelled);
     }
     final sha256 = await platform.finishUploadDigest(source.id);
     final result = await store.filesUploadCommit(

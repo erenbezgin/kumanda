@@ -164,7 +164,7 @@ class _CommitScreenState extends ConsumerState<CommitScreen> {
               child: Column(
                 children: [
                   Text(_error!),
-                  TextButton(onPressed: _load, child: const Text(S.retry)),
+                  TextButton(onPressed: _load, child: Text(S.retry)),
                 ],
               ),
             )
@@ -261,7 +261,7 @@ class _FileDiffScreenState extends ConsumerState<FileDiffScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(_error!, textAlign: TextAlign.center),
-            TextButton(onPressed: _load, child: const Text(S.retry)),
+            TextButton(onPressed: _load, child: Text(S.retry)),
           ],
         ),
       );

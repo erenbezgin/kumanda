@@ -86,7 +86,7 @@ class _ApprovalModeStripState extends State<ApprovalModeStrip> {
                 TextButton(
                   key: ApprovalModeStrip.backToAskKey,
                   onPressed: widget.onBackToAsk,
-                  child: const Text(S.backToAsk),
+                  child: Text(S.backToAsk),
                 )
               else
                 Icon(Icons.chevron_right, color: foreground),
@@ -160,7 +160,7 @@ class _ApprovalModeSheetState extends State<ApprovalModeSheet> {
               onPressed: () => Navigator.of(context).pop<ModeChoice>(
                 (mode: _mode, duration: _mode == ApprovalModeInfo.ask ? null : _duration),
               ),
-              child: const Text(S.apply),
+              child: Text(S.apply),
             ),
           ],
         ),

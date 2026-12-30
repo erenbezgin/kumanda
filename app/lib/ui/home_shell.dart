@@ -51,7 +51,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               label: S.navProjects,
             ),
             const NavigationDestination(icon: Icon(Icons.terminal), label: S.terminalTitle),
-            const NavigationDestination(
+            NavigationDestination(
               icon: Icon(Icons.settings_outlined),
               selectedIcon: Icon(Icons.settings),
               label: S.settingsTitle,

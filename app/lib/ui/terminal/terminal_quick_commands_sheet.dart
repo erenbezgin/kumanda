@@ -70,7 +70,7 @@ class _QuickCommandsSheet extends ConsumerWidget {
                   FilledButton.tonalIcon(
                     onPressed: () => _editCommand(context, ref),
                     icon: const Icon(Icons.add),
-                    label: const Text(S.terminalAddQuickCommand),
+                    label: Text(S.terminalAddQuickCommand),
                   ),
                 ],
               ),
@@ -179,7 +179,7 @@ class _QuickCommandDialogState extends State<_QuickCommandDialog> {
           TextField(
             controller: _label,
             autofocus: true,
-            decoration: const InputDecoration(labelText: S.terminalQuickCommandLabel),
+            decoration: InputDecoration(labelText: S.terminalQuickCommandLabel),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
@@ -192,7 +192,7 @@ class _QuickCommandDialogState extends State<_QuickCommandDialog> {
             autocorrect: false,
             enableSuggestions: false,
             style: const TextStyle(fontFamily: 'monospace'),
-            decoration: const InputDecoration(labelText: S.terminalQuickCommandText),
+            decoration: InputDecoration(labelText: S.terminalQuickCommandText),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
             },
@@ -200,7 +200,7 @@ class _QuickCommandDialogState extends State<_QuickCommandDialog> {
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text(S.terminalQuickCommandEnter),
+            title: Text(S.terminalQuickCommandEnter),
             value: _sendEnter,
             onChanged: (value) => setState(() => _sendEnter = value),
           ),
@@ -217,9 +217,9 @@ class _QuickCommandDialogState extends State<_QuickCommandDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text(S.cancel),
+        child: Text(S.cancel),
       ),
-      FilledButton(onPressed: _save, child: const Text(S.save)),
+      FilledButton(onPressed: _save, child: Text(S.save)),
     ],
   );
 }

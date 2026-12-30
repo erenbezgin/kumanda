@@ -205,7 +205,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> with Wi
           content: Text(S.continueActiveBody),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, true), child: Text(S.continueAnyway)),
-            FilledButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
           ],
         ),
       );
@@ -318,7 +318,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> with Wi
                 : TextButton.icon(
                     onPressed: _loadOlder,
                     icon: const Icon(Icons.history),
-                    label: const Text(S.loadOlder),
+                    label: Text(S.loadOlder),
                   ),
           )
         : Text(

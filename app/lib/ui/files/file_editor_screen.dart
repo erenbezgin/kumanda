@@ -149,7 +149,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen> {
       });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text(S.saved)));
+        ..showSnackBar(SnackBar(content: Text(S.saved)));
       return true;
     } on RpcException catch (e) {
       if (!mounted) return false;
@@ -279,7 +279,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text(S.deletedToRecycleBin)));
+        ..showSnackBar(SnackBar(content: Text(S.deletedToRecycleBin)));
       setState(() => _dirty = false);
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -360,7 +360,7 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen> {
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text(S.save),
+                    : Text(S.save),
               ),
           ],
         ),
@@ -385,10 +385,10 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                     child: Row(
                       children: [
-                        const Expanded(child: Text(S.fileMixedEolNote)),
+                        Expanded(child: Text(S.fileMixedEolNote)),
                         TextButton(
                           onPressed: _chooseEol,
-                          child: const Text(S.chooseEol),
+                          child: Text(S.chooseEol),
                         ),
                       ],
                     ),
@@ -437,9 +437,9 @@ class _FileEditorScreenState extends ConsumerState<FileEditorScreen> {
                     FilledButton.icon(
                       onPressed: connected ? _download : null,
                       icon: const Icon(Icons.download_outlined),
-                      label: const Text(S.download),
+                      label: Text(S.download),
                     ),
-                  TextButton(onPressed: _load, child: const Text(S.retry)),
+                  TextButton(onPressed: _load, child: Text(S.retry)),
                 ],
               ),
             ],

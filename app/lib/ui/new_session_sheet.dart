@@ -220,7 +220,7 @@ class _NewSessionSheetState extends ConsumerState<NewSessionSheet> {
   Widget _folderList(ThemeData theme, FolderListing? listing) {
     if (_loading && listing == null) return const Center(child: CircularProgressIndicator());
     if (listing == null) {
-      return Center(child: TextButton(onPressed: () => _open(null), child: const Text(S.retry)));
+      return Center(child: TextButton(onPressed: () => _open(null), child: Text(S.retry)));
     }
     if (listing.folders.isEmpty) {
       return Center(
@@ -321,7 +321,7 @@ class _OptionsSheetState extends ConsumerState<_OptionsSheet> {
               },
             ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text(S.done)),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(S.done)),
           ],
         ),
       ),

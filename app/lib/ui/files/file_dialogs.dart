@@ -37,17 +37,17 @@ Future<FileConflictChoice> showFileConflictDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, FileConflictChoice.cancel),
-          child: const Text(S.cancel),
+          child: Text(S.cancel),
         ),
         OutlinedButton(
           onPressed: () => Navigator.pop(context, FileConflictChoice.openRemote),
-          child: const Text(S.conflictOpenRemote),
+          child: Text(S.conflictOpenRemote),
         ),
         FilledButton(
           onPressed: canOverwrite
               ? () => Navigator.pop(context, FileConflictChoice.writeMine)
               : null,
-          child: const Text(S.conflictWriteMine),
+          child: Text(S.conflictWriteMine),
         ),
       ],
     ),
@@ -71,11 +71,11 @@ Future<bool> showDeleteConfirmDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text(S.cancel),
+          child: Text(S.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text(S.delete),
+          child: Text(S.delete),
         ),
       ],
     ),
@@ -87,13 +87,13 @@ Future<String?> showNamePromptDialog(
   BuildContext context, {
   required String title,
   required String label,
-  String confirmLabel = S.create,
+  String? confirmLabel,
 }) => showDialog<String>(
   context: context,
   builder: (_) => _NamePromptDialog(
     title: title,
     label: label,
-    confirmLabel: confirmLabel,
+    confirmLabel: confirmLabel ?? S.create,
   ),
 );
 
@@ -147,7 +147,7 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text(S.cancel),
+        child: Text(S.cancel),
       ),
       FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
     ],
@@ -161,21 +161,21 @@ Future<UnsavedChangesChoice> showUnsavedChangesDialog(
   final choice = await showDialog<UnsavedChangesChoice>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text(S.unsavedChangesTitle),
-      content: const Text(S.unsavedChangesBody),
+      title: Text(S.unsavedChangesTitle),
+      content: Text(S.unsavedChangesBody),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, UnsavedChangesChoice.cancel),
-          child: const Text(S.cancel),
+          child: Text(S.cancel),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context, UnsavedChangesChoice.discard),
-          child: const Text(S.discardChanges),
+          child: Text(S.discardChanges),
         ),
         if (canSave)
           FilledButton(
             onPressed: () => Navigator.pop(context, UnsavedChangesChoice.save),
-            child: const Text(S.save),
+            child: Text(S.save),
           ),
       ],
     ),
@@ -187,16 +187,16 @@ Future<bool> showEncodingFallbackDialog(BuildContext context, String encoding) a
   final saveUtf8 = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text(S.encodingErrorTitle),
+      title: Text(S.encodingErrorTitle),
       content: Text(S.encodingErrorBody(encoding)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text(S.cancel),
+          child: Text(S.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text(S.saveAsUtf8),
+          child: Text(S.saveAsUtf8),
         ),
       ],
     ),
@@ -207,12 +207,12 @@ Future<bool> showEncodingFallbackDialog(BuildContext context, String encoding) a
 Future<String?> showEolChoiceDialog(BuildContext context) => showDialog<String>(
   context: context,
   builder: (context) => AlertDialog(
-    title: const Text(S.chooseEolTitle),
-    content: const Text(S.chooseEolBody),
+    title: Text(S.chooseEolTitle),
+    content: Text(S.chooseEolBody),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text(S.cancel),
+        child: Text(S.cancel),
       ),
       OutlinedButton(
         onPressed: () => Navigator.pop(context, 'lf'),
@@ -268,7 +268,7 @@ class TransferProgressDialog extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: cancelToken.cancel,
-            child: const Text(S.cancel),
+            child: Text(S.cancel),
           ),
         ],
       );

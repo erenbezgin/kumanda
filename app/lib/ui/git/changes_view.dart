@@ -117,8 +117,8 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
         title: Text(S.copyRemove),
         content: Text(S.copyRemoveQuestion),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.delete)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.delete)),
         ],
       ),
     );
@@ -219,7 +219,7 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
               padding: const EdgeInsets.all(16),
               child: Text(S.statusTruncated, style: theme.textTheme.bodySmall),
             ),
-          const _SectionTitle(S.commitsTitle),
+          _SectionTitle(S.commitsTitle),
           if (_commits.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -241,7 +241,7 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
                     : TextButton.icon(
                         onPressed: _loadMore,
                         icon: const Icon(Icons.expand_more),
-                        label: const Text(S.olderCommits),
+                        label: Text(S.olderCommits),
                       ),
               ),
             ),
@@ -264,7 +264,7 @@ class _ChangesViewState extends ConsumerState<ChangesView> with AutomaticKeepAli
       ),
       if (retry)
         Center(
-          child: TextButton(onPressed: _load, child: const Text(S.retry)),
+          child: TextButton(onPressed: _load, child: Text(S.retry)),
         ),
     ],
   );

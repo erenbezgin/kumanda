@@ -97,16 +97,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text(S.terminalCloseTabTitle),
+        title: Text(S.terminalCloseTabTitle),
         content: Text('${folderName(tab.cwd)}\n\n${S.terminalCloseTabQuestion}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(S.cancel),
+            child: Text(S.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(S.close),
+            child: Text(S.close),
           ),
         ],
       ),
@@ -120,16 +120,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text(S.terminalDeleteKey),
-        content: const Text(S.terminalDeleteKeyQuestion),
+        title: Text(S.terminalDeleteKey),
+        content: Text(S.terminalDeleteKeyQuestion),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(S.cancel),
+            child: Text(S.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(S.delete),
+            child: Text(S.delete),
           ),
         ],
       ),
@@ -152,7 +152,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text(S.terminalPasteMultilineTitle),
+          title: Text(S.terminalPasteMultilineTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -183,11 +183,11 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text(S.cancel),
+              child: Text(S.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text(S.terminalPasteConfirm),
+              child: Text(S.terminalPasteConfirm),
             ),
           ],
         ),
@@ -254,7 +254,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   unawaited(_confirmDeleteKey());
                 }
               },
-              itemBuilder: (_) => const [
+              itemBuilder: (_) => [
                 PopupMenuItem(value: 'quick', child: Text(S.terminalQuickCommands)),
                 PopupMenuItem(value: 'delete', child: Text(S.terminalDeleteKey)),
               ],
@@ -351,7 +351,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           FilledButton.icon(
             onPressed: connected ? _openNewTab : null,
             icon: const Icon(Icons.add),
-            label: const Text(S.terminalNewTab),
+            label: Text(S.terminalNewTab),
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
           ),
           const SizedBox(height: 24),
@@ -391,7 +391,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   ),
                   TextButton(
                     onPressed: () => _confirmCloseTab(activeTab),
-                    child: const Text(S.close),
+                    child: Text(S.close),
                   ),
                 ],
               ),

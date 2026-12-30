@@ -107,7 +107,7 @@ class _FileSearchScreenState extends ConsumerState<FileSearchScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(S.fileSearchTitle),
+            Text(S.fileSearchTitle),
             Text(
               widget.rootPath,
               style: theme.textTheme.bodySmall,
@@ -132,7 +132,7 @@ class _FileSearchScreenState extends ConsumerState<FileSearchScreen> {
                         controller: _queryController,
                         autofocus: true,
                         textInputAction: TextInputAction.search,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           hintText: S.searchHint,
                           prefixIcon: Icon(Icons.search),
                           isDense: true,
@@ -144,7 +144,7 @@ class _FileSearchScreenState extends ConsumerState<FileSearchScreen> {
                     FilledButton(
                       key: const ValueKey('file-search-submit'),
                       onPressed: _searching ? null : _search,
-                      child: const Text(S.searchAction),
+                      child: Text(S.searchAction),
                     ),
                   ],
                 ),
@@ -155,7 +155,7 @@ class _FileSearchScreenState extends ConsumerState<FileSearchScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SegmentedButton<FileSearchScope>(
-                      segments: const [
+                      segments: [
                         ButtonSegment(
                           value: FileSearchScope.name,
                           label: Text(S.searchInName),
@@ -170,7 +170,7 @@ class _FileSearchScreenState extends ConsumerState<FileSearchScreen> {
                           setState(() => _scope = selection.first),
                     ),
                     FilterChip(
-                      label: const Text(S.searchCaseSensitive),
+                      label: Text(S.searchCaseSensitive),
                       selected: _caseSensitive,
                       onSelected: (value) => setState(() => _caseSensitive = value),
                     ),

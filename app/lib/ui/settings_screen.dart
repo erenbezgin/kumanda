@@ -76,11 +76,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text(S.forgetPairing),
-        content: const Text(S.forgetPairingQuestion),
+        title: Text(S.forgetPairing),
+        content: Text(S.forgetPairingQuestion),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.forget)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.forget)),
         ],
       ),
     );
@@ -94,14 +94,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final appearance = ref.watch(appSettingsProvider).value ?? const AppSettings();
 
     return Scaffold(
-      appBar: AppBar(title: const Text(S.settingsTitle)),
+      appBar: AppBar(title: Text(S.settingsTitle)),
       body: ListView(
         children: [
-          const _SectionTitle(S.appearanceSection),
+          _SectionTitle(S.appearanceSection),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: SegmentedButton<ThemeMode>(
-              segments: const [
+              segments: [
                 ButtonSegment(value: ThemeMode.system, label: Text(S.themeSystem)),
                 ButtonSegment(value: ThemeMode.light, label: Text(S.themeLight)),
                 ButtonSegment(value: ThemeMode.dark, label: Text(S.themeDark)),
@@ -122,16 +122,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onSelectionChanged: (choice) => ref.read(appSettingsProvider.notifier).setLanguage(choice.single),
             ),
           ),
-          const _SectionTitle(S.notificationsSection),
+          _SectionTitle(S.notificationsSection),
           SwitchListTile(
-            title: const Text(S.notificationsEnabledTitle),
-            subtitle: const Text(S.notificationsEnabledSubtitle),
+            title: Text(S.notificationsEnabledTitle),
+            subtitle: Text(S.notificationsEnabledSubtitle),
             value: settings.enabled,
             onChanged: _toggleMaster,
           ),
           SwitchListTile(
-            title: const Text(S.turnNotificationsTitle),
-            subtitle: const Text(S.turnNotificationsSubtitle),
+            title: Text(S.turnNotificationsTitle),
+            subtitle: Text(S.turnNotificationsSubtitle),
             value: settings.turnNotifications,
             onChanged: settings.enabled
                 ? (value) => ref.read(notificationSettingsProvider.notifier).setTurnNotifications(value)
@@ -144,7 +144,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _status.notificationsGranted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
                 color: _status.notificationsGranted ? theme.colorScheme.primary : theme.colorScheme.error,
               ),
-              title: const Text(S.notificationPermissionTitle),
+              title: Text(S.notificationPermissionTitle),
               subtitle: Text(
                 _status.notificationsGranted ? S.notificationPermissionGranted : S.notificationPermissionMissing,
               ),
@@ -156,11 +156,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         if (_permissionAsked)
                           TextButton(
                             onPressed: _openNotificationSettings,
-                            child: const Text(S.openSystemSettings),
+                            child: Text(S.openSystemSettings),
                           ),
                         FilledButton.tonal(
                           onPressed: _requestPermission,
-                          child: const Text(S.requestPermission),
+                          child: Text(S.requestPermission),
                         ),
                       ],
                     ),
@@ -175,7 +175,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ? theme.colorScheme.primary
                     : theme.colorScheme.tertiary,
               ),
-              title: const Text(S.batteryOptimizationTitle),
+              title: Text(S.batteryOptimizationTitle),
               subtitle: Text(
                 _status.ignoringBatteryOptimizations
                     ? S.batteryOptimizationExempt
@@ -185,7 +185,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ? null
                   : FilledButton.tonal(
                       onPressed: _requestBatteryOptimization,
-                      child: const Text(S.openBatterySettings),
+                      child: Text(S.openBatterySettings),
                     ),
             ),
           ],
@@ -217,7 +217,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           ListTile(
             leading: Icon(Icons.link_off, color: theme.colorScheme.error),
-            title: const Text(S.forgetPairing),
+            title: Text(S.forgetPairing),
             onTap: _forgetPairing,
           ),
           const SizedBox(height: 24),

@@ -209,8 +209,8 @@ class _TasksTabState extends ConsumerState<_TasksTab> with AutomaticKeepAliveCli
         title: Text(S.jobDeleteQuestion),
         content: Text(job.name),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.delete)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.delete)),
         ],
       ),
     );
@@ -373,7 +373,7 @@ class _AddJobDialogState extends State<_AddJobDialog> {
       ),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text(S.cancel)),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(S.cancel)),
       ListenableBuilder(
         listenable: Listenable.merge([_name, _text]),
         builder: (context, _) {

@@ -47,7 +47,7 @@ class _TerminalPairingViewState extends ConsumerState<TerminalPairingView> {
   Future<void> _scan() async {
     final keyBytes = await Navigator.of(context).push<Uint8List>(
       MaterialPageRoute(
-        builder: (_) => const ScannerScreen(
+        builder: (_) => ScannerScreen(
           parseCode: parseTerminalKeyQr,
           title: S.terminalScanQrTitle,
           hint: S.terminalScanQrHint,
@@ -134,7 +134,7 @@ class _TerminalPairingViewState extends ConsumerState<TerminalPairingView> {
         FilledButton.icon(
           onPressed: _saving ? null : _scan,
           icon: const Icon(Icons.qr_code_scanner),
-          label: const Text(S.scanQr),
+          label: Text(S.scanQr),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         ),
         const SizedBox(height: 24),
@@ -182,7 +182,7 @@ class _TerminalPairingViewState extends ConsumerState<TerminalPairingView> {
         OutlinedButton(
           onPressed: _saving ? null : _submitManual,
           style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          child: const Text(S.terminalSaveKey),
+          child: Text(S.terminalSaveKey),
         ),
         const SizedBox(height: 24),
         const TerminalBiometricNotice(),

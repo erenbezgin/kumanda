@@ -34,7 +34,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
 
   Future<void> _scan() async {
     final pairing = await Navigator.of(context).push<Pairing>(
-      MaterialPageRoute(builder: (_) => const ScannerScreen()),
+      MaterialPageRoute(builder: (_) => ScannerScreen()),
     );
     if (pairing != null) await _save(pairing);
   }
@@ -66,7 +66,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text(S.pairingTitle)),
+      appBar: AppBar(title: Text(S.pairingTitle)),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -78,7 +78,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
             FilledButton.icon(
               onPressed: _saving ? null : _scan,
               icon: const Icon(Icons.qr_code_scanner),
-              label: const Text(S.scanQr),
+              label: Text(S.scanQr),
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
             ),
             const SizedBox(height: 24),
@@ -127,7 +127,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
             OutlinedButton(
               onPressed: _saving ? null : _connect,
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-              child: const Text(S.connect),
+              child: Text(S.connect),
             ),
           ],
         ),

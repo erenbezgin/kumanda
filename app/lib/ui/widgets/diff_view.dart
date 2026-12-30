@@ -171,7 +171,7 @@ class DiffPlaceholder extends StatelessWidget {
           children: [
             Text(text, textAlign: TextAlign.center),
             if (onLoad != null && file.blocked == null && file.patch == null && file.truncated && !file.binary)
-              TextButton(onPressed: onLoad, child: const Text(S.loadPatch)),
+              TextButton(onPressed: onLoad, child: Text(S.loadPatch)),
           ],
         ),
       ),

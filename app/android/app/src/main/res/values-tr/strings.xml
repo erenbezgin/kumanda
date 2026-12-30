@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_connection">Bağlantı durumu</string>
+    <string name="channel_approvals">Onay istekleri</string>
+    <string name="channel_turns">İş sonu bildirimleri</string>
+</resources>

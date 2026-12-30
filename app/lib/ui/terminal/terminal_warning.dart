@@ -67,8 +67,8 @@ Future<bool> showTerminalWarningDialog(
     barrierDismissible: !requireAccept,
     builder: (context) => AlertDialog(
       icon: const Icon(Icons.warning_amber_rounded),
-      title: const Text(S.terminalWarningTitle),
-      content: const SingleChildScrollView(
+      title: Text(S.terminalWarningTitle),
+      content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,16 +83,16 @@ Future<bool> showTerminalWarningDialog(
         if (requireAccept) ...[
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(S.cancel),
+            child: Text(S.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(S.terminalWarningAccept),
+            child: Text(S.terminalWarningAccept),
           ),
         ] else
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(S.done),
+            child: Text(S.done),
           ),
       ],
     ),

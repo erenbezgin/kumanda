@@ -14,16 +14,16 @@ class ScannerScreen extends StatefulWidget {
   const ScannerScreen({
     super.key,
     this.parseCode,
-    this.title = S.scannerTitle,
-    this.hint = S.scannerHint,
-    this.invalidCodeMessage = S.notAPairingCode,
+    this.title,
+    this.hint,
+    this.invalidCodeMessage,
   });
 
   /// Custom parser; throws [FormatException] for rejected codes.
   final Object? Function(String raw)? parseCode;
-  final String title;
-  final String hint;
-  final String invalidCodeMessage;
+  final String? title;
+  final String? hint;
+  final String? invalidCodeMessage;
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
@@ -55,7 +55,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       } on FormatException {
         if (value != _lastRejected) {
           _lastRejected = value; // say it once per code, not on every frame
-          showError(context, widget.invalidCodeMessage);
+          showError(context, widget.invalidCodeMessage ?? S.notAPairingCode);
         }
       }
     }
@@ -66,7 +66,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: Text(widget.title ?? S.scannerTitle),
         actions: [
           IconButton(
             tooltip: S.torch,
@@ -103,7 +103,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
                 child: Text(
-                  widget.hint,
+                  widget.hint ?? S.scannerHint,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white),
                 ),

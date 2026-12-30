@@ -139,11 +139,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text(S.closeSession),
-        content: const Text(S.closeSessionQuestion),
+        title: Text(S.closeSession),
+        content: Text(S.closeSessionQuestion),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(S.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text(S.close)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.close)),
         ],
       ),
     );
@@ -352,7 +352,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               ),
             ],
           ),
-          bottom: const TabBar(
+          bottom: TabBar(
             tabs: [
               Tab(text: S.tabSession),
               Tab(text: S.tabChanges),
@@ -392,9 +392,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                     PopupMenuItem(
                       value: 'verify',
                       enabled: connected,
-                      child: const Text(S.rerunVerification),
+                      child: Text(S.rerunVerification),
                     ),
-                  const PopupMenuItem(value: 'close', child: Text(S.closeSession)),
+                  PopupMenuItem(value: 'close', child: Text(S.closeSession)),
                 ],
               ),
           ],
@@ -446,7 +446,7 @@ class _HistoryHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final Widget child;
     if (loading) {
-      child = const Row(
+      child = Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -458,11 +458,11 @@ class _HistoryHeader extends StatelessWidget {
       child = Column(
         children: [
           Text('${S.historyFailed} $error', textAlign: TextAlign.center),
-          TextButton(onPressed: onRetry, child: const Text(S.retry)),
+          TextButton(onPressed: onRetry, child: Text(S.retry)),
         ],
       );
     } else if (canLoadOlder) {
-      child = TextButton.icon(onPressed: onLoadOlder, icon: const Icon(Icons.history), label: const Text(S.loadOlder));
+      child = TextButton.icon(onPressed: onLoadOlder, icon: const Icon(Icons.history), label: Text(S.loadOlder));
     } else if (empty) {
       child = Text(S.emptyTimeline, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium);
     } else {
@@ -491,7 +491,7 @@ class _WorkingBar extends StatelessWidget {
         child: Row(
           children: [
             Expanded(child: Text(S.agentWorking(agent), style: Theme.of(context).textTheme.bodySmall)),
-            TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: const Text(S.stop)),
+            TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: Text(S.stop)),
           ],
         ),
       ),

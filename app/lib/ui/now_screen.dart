@@ -264,12 +264,12 @@ class _WaitingCard extends ConsumerWidget {
             children: [
               TextButton(
                 onPressed: canAnswer ? () => _answer(context, ref, PermissionDecision.deny) : null,
-                child: const Text(S.deny),
+                child: Text(S.deny),
               ),
               if (quick)
                 FilledButton(
                   onPressed: canAnswer ? () => _answer(context, ref, PermissionDecision.allow) : null,
-                  child: const Text(S.approve),
+                  child: Text(S.approve),
                 )
               else
                 FilledButton.tonal(onPressed: open, child: Text(S.seeDetails)),

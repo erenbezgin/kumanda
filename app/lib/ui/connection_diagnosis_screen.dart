@@ -40,7 +40,7 @@ class ConnectionDiagnosisScreen extends ConsumerWidget {
     final allDetails = [...details, ...fallbackError];
 
     return Scaffold(
-      appBar: AppBar(title: const Text(S.diagTitle)),
+      appBar: AppBar(title: Text(S.diagTitle)),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -79,13 +79,13 @@ class ConnectionDiagnosisScreen extends ConsumerWidget {
                   FilledButton.icon(
                     onPressed: status.isConnected || pairing == null ? null : () => _retry(ref, status),
                     icon: const Icon(Icons.refresh),
-                    label: const Text(S.retry),
+                    label: Text(S.retry),
                   ),
                   if (status.phase == BridgePhase.authFailed || diagnosis.cause == DiagnosisCause.tokenChanged)
                     OutlinedButton.icon(
                       onPressed: () => _repair(context, ref),
                       icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text(S.repair),
+                      label: Text(S.repair),
                     ),
                 ],
               ),
@@ -94,7 +94,7 @@ class ConnectionDiagnosisScreen extends ConsumerWidget {
                 clipBehavior: Clip.antiAlias,
                 child: ExpansionTile(
                   initiallyExpanded: false,
-                  title: const Text(S.diagTechnicalTitle),
+                  title: Text(S.diagTechnicalTitle),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   expandedCrossAxisAlignment: CrossAxisAlignment.start,
                   children: [

@@ -44,7 +44,7 @@ class SessionOptionsTile extends StatelessWidget {
       child: ListTile(
         key: const ValueKey('session-options'),
         leading: const Icon(Icons.tune),
-        title: const Text(S.optionsLabel),
+        title: Text(S.optionsLabel),
         subtitle: Text(choiceSummary(agent, choice, startIde), maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
@@ -166,7 +166,7 @@ class SessionOptionsForm extends StatelessWidget {
               children: [
                 ChoiceChip(
                   key: const ValueKey('effort-default'),
-                  label: const Text(S.defaultChoice),
+                  label: Text(S.defaultChoice),
                   selected: choice.effort == null,
                   onSelected: (_) => onChanged(SessionChoice(backend: backend.id, model: choice.model)),
                 ),
@@ -195,7 +195,7 @@ class SessionOptionsForm extends StatelessWidget {
             initialValue: ides.any((i) => i.id == startIde) ? startIde : null,
             isExpanded: true,
             items: [
-              const DropdownMenuItem<String?>(value: null, child: Text(S.noIdeChoice)),
+              DropdownMenuItem<String?>(value: null, child: Text(S.noIdeChoice)),
               for (final ide in ides) DropdownMenuItem<String?>(value: ide.id, child: Text(ide.title)),
             ],
             onChanged: onStartIdeChanged,

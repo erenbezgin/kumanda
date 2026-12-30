@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_connection">Connection</string>
+    <string name="channel_approvals">Approval requests</string>
+    <string name="channel_turns">Finished work</string>
+</resources>

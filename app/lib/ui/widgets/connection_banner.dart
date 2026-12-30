@@ -93,19 +93,19 @@ class ConnectionBanner extends ConsumerWidget {
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(builder: (_) => const ConnectionDiagnosisScreen()),
                       ),
-                      child: const Text(S.whyButton),
+                      child: Text(S.whyButton),
                     ),
                     if (waiting)
                       TextButton(
                         style: buttonStyle,
                         onPressed: () => ref.read(bridgeClientProvider).retryNow(),
-                        child: const Text(S.retryNow),
+                        child: Text(S.retryNow),
                       )
                     else if (failed)
                       TextButton(
                         style: buttonStyle,
                         onPressed: () => ref.read(pairingProvider.notifier).forget(),
-                        child: const Text(S.repair),
+                        child: Text(S.repair),
                       ),
                   ],
                 ),

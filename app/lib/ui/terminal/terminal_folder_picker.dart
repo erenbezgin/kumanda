@@ -11,7 +11,7 @@ import '../format.dart';
 
 Future<String?> showTerminalFolderPicker(BuildContext context) => _show(
   context,
-  const _TerminalFolderPickerSheet(
+  _TerminalFolderPickerSheet(
     title: S.terminalPickFolderTitle,
     note: S.terminalPickFolderNote,
     icon: Icons.terminal,
@@ -141,7 +141,7 @@ class _TerminalFolderPickerSheetState extends ConsumerState<_TerminalFolderPicke
     }
     if (listing == null) {
       return Center(
-        child: TextButton(onPressed: () => _load(null), child: const Text(S.retry)),
+        child: TextButton(onPressed: () => _load(null), child: Text(S.retry)),
       );
     }
     if (listing.folders.isEmpty) {

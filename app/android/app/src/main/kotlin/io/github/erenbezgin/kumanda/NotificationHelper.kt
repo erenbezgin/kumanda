@@ -35,7 +35,7 @@ object NotificationHelper {
 
         val serviceChannel = NotificationChannel(
             CHANNEL_SERVICE,
-            "Bağlantı durumu",
+            context.getString(R.string.channel_connection),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             setShowBadge(false)
@@ -46,7 +46,7 @@ object NotificationHelper {
 
         val approvalsChannel = NotificationChannel(
             CHANNEL_APPROVALS,
-            "Onay istekleri",
+            context.getString(R.string.channel_approvals),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -54,7 +54,7 @@ object NotificationHelper {
 
         val turnsChannel = NotificationChannel(
             CHANNEL_TURNS,
-            "Tur bildirimleri",
+            context.getString(R.string.channel_turns),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             setShowBadge(false)
