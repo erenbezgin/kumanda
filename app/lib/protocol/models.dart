@@ -63,6 +63,37 @@ class VerificationInfo {
   final bool defined;
 }
 
+/// How a session's last finished turn went (`lastTurn`).
+class LastTurn {
+  const LastTurn({required this.status, this.endedAt, this.durationMs, this.changedFiles = 0, this.verification});
+
+  static LastTurn? fromJson(Json? json) => json == null
+      ? null
+      : LastTurn(
+          status: TurnStatus.parse(json['status']),
+          endedAt: optTime(json, 'endedAt'),
+          durationMs: optInt(json, 'durationMs'),
+          changedFiles: optInt(json, 'changedFiles') ?? 0,
+          verification: json['verification'] == null ? null : VerificationState.parse(json['verification']),
+        );
+
+  final TurnStatus status;
+  final DateTime? endedAt;
+  final int? durationMs;
+  final int changedFiles;
+
+  /// Of the check that ran after this turn; null when none did.
+  final VerificationState? verification;
+
+  LastTurn withVerification(VerificationState state) => LastTurn(
+    status: status,
+    endedAt: endedAt,
+    durationMs: durationMs,
+    changedFiles: changedFiles,
+    verification: state,
+  );
+}
+
 class SessionInfo {
   const SessionInfo({
     required this.sessionId,
@@ -78,6 +109,8 @@ class SessionInfo {
     this.effort,
     this.approvalMode = ApprovalModeInfo.none,
     this.verification = VerificationInfo.none,
+    this.title,
+    this.lastTurn,
   });
 
   factory SessionInfo.fromJson(Json json) => SessionInfo(
@@ -94,6 +127,8 @@ class SessionInfo {
     effort: optString(json, 'effort'),
     approvalMode: ApprovalModeInfo.fromJson(optJson(json, 'approvalMode')),
     verification: VerificationInfo.fromJson(optJson(json, 'verification')),
+    title: optString(json, 'title'),
+    lastTurn: LastTurn.fromJson(optJson(json, 'lastTurn')),
   );
 
   final String sessionId;
@@ -114,6 +149,10 @@ class SessionInfo {
   final ApprovalModeInfo approvalMode;
   final VerificationInfo verification;
 
+  /// The first thing asked for, on one line; null before that.
+  final String? title;
+  final LastTurn? lastTurn;
+
   bool get isOpen => state != SessionState.closed;
 
   SessionInfo copyWith({
@@ -127,6 +166,8 @@ class SessionInfo {
     String? effort,
     ApprovalModeInfo? approvalMode,
     VerificationInfo? verification,
+    String? title,
+    LastTurn? lastTurn,
   }) => SessionInfo(
     sessionId: sessionId,
     agent: agent ?? this.agent,
@@ -141,6 +182,8 @@ class SessionInfo {
     effort: effort ?? this.effort,
     approvalMode: approvalMode ?? this.approvalMode,
     verification: verification ?? this.verification,
+    title: title ?? this.title,
+    lastTurn: lastTurn ?? this.lastTurn,
   );
 }
 
@@ -478,6 +521,8 @@ class ToolCall {
 
   /// The tool's name when known (`Write`), otherwise its title.
   String get name => toolName ?? title;
+
+  bool get changesFiles => kind == ToolKind.edit;
 }
 
 // ------------------------------------------------------------ session/update
@@ -607,6 +652,7 @@ final class SessionStateChanged extends SessionUpdate {
     this.model,
     this.effort,
     this.verification,
+    this.resumedFrom,
   });
 
   factory SessionStateChanged.fromJson(Json json) => SessionStateChanged(
@@ -621,9 +667,13 @@ final class SessionStateChanged extends SessionUpdate {
     verification: optJson(json, 'verification') == null
         ? null
         : VerificationInfo.fromJson(optJson(json, 'verification')),
+    resumedFrom: optString(json, 'resumedFrom'),
   );
 
   final SessionState state;
+
+  /// The PC conversation this session continues a copy of.
+  final String? resumedFrom;
 
   /// Null when the event does not say.
   final VerificationInfo? verification;

@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../protocol/bridge_client.dart';
+import '../protocol/conversation_models.dart';
 import '../protocol/file_models.dart';
 import '../protocol/git_models.dart';
 import '../protocol/models.dart';
@@ -232,6 +233,25 @@ class BridgeStore extends Notifier<BridgeState> {
               closeReason: closed ? update.reason : null,
             );
       sessions = {...sessions, event.sessionId: info};
+    } else if (update is UserMessageChunk && sessions[event.sessionId]?.title == null) {
+      final info = sessions[event.sessionId];
+      if (info != null) {
+        final title = update.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        sessions = {...sessions, event.sessionId: info.copyWith(title: title)};
+      }
+    } else if (update is TurnEnded && sessions[event.sessionId] != null) {
+      final info = sessions[event.sessionId]!;
+      final turn = LastTurn(
+        status: update.status,
+        endedAt: event.ts,
+        durationMs: update.durationMs,
+        changedFiles: state.timeline(event.sessionId).filesChangedInLastTurn,
+      );
+      sessions = {...sessions, event.sessionId: info.copyWith(lastTurn: turn)};
+    } else if (update is VerificationUpdate && sessions[event.sessionId]?.lastTurn != null) {
+      final info = sessions[event.sessionId]!;
+      final turn = info.lastTurn!.withVerification(update.state);
+      sessions = {...sessions, event.sessionId: info.copyWith(lastTurn: turn)};
     } else if (update is ApprovalModeChanged && sessions[event.sessionId] != null) {
       sessions = {...sessions, event.sessionId: sessions[event.sessionId]!.copyWith(approvalMode: update.mode)};
     } else if (update is PermissionResolved && approvals.containsKey(update.permissionId)) {
@@ -281,8 +301,16 @@ class BridgeStore extends Notifier<BridgeState> {
     String? backend,
     String? model,
     String? effort,
+    String? resume,
   }) async {
-    final created = await _client.newSession(cwd: cwd, agent: agent, backend: backend, model: model, effort: effort);
+    final created = await _client.newSession(
+      cwd: cwd,
+      agent: agent,
+      backend: backend,
+      model: model,
+      effort: effort,
+      resume: resume,
+    );
     if (!state.sessions.containsKey(created.sessionId)) {
       final info = SessionInfo(
         sessionId: created.sessionId,
@@ -298,6 +326,11 @@ class BridgeStore extends Notifier<BridgeState> {
     }
     return created.sessionId;
   }
+
+  Future<List<PcConversation>> listConversations() => _client.listConversations();
+
+  Future<ConversationPage> readConversation(String id, {int? before, int? after}) =>
+      _client.readConversation(id, before: before, after: after);
 
   /// Asks the bridge again which agents can run (and, with [refresh], their models).
   Future<void> refreshAgents({bool refresh = false}) async {

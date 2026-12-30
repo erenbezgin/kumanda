@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'connection_diagnosis.dart';
+import 'conversation_models.dart';
 import 'file_models.dart';
 import 'git_models.dart';
 import 'json.dart';
@@ -702,6 +703,7 @@ class BridgeClient {
     String? backend,
     String? model,
     String? effort,
+    String? resume,
   }) async {
     final result = await request('session/new', {
       'cwd': cwd,
@@ -709,6 +711,7 @@ class BridgeClient {
       'backend': ?backend,
       'model': ?model,
       'effort': ?effort,
+      'resume': ?resume,
     }, timeout: const Duration(minutes: 2));
     return NewSessionResult.fromJson(asJson(result, 'result'));
   }
@@ -981,6 +984,22 @@ class BridgeClient {
     final result = asJson(await request('session/list', const {}), 'result');
     return [for (final session in optList(result, 'sessions')) SessionInfo.fromJson(asJson(session, 'session'))];
   }
+
+  /// Claude Code conversations held on the PC itself, newest first.
+  Future<List<PcConversation>> listConversations() async {
+    final result = asJson(await request('conversations/list', const {}), 'result');
+    return [
+      for (final item in optList(result, 'conversations'))
+        if (item is Json) PcConversation.fromJson(item),
+    ];
+  }
+
+  Future<ConversationPage> readConversation(String id, {int? before, int? after}) async => ConversationPage.fromJson(
+    asJson(
+      await request('conversations/read', {'conversationId': id, 'before': ?before, 'after': ?after}),
+      'result',
+    ),
+  );
 
   Future<FolderListing> listFolders([String? path]) async {
     final result = await request('folders/list', {'path': ?path});

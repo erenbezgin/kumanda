@@ -76,11 +76,14 @@ final class VerificationItem extends TimelineItem {
 enum NoticeKind { sessionStarted, sessionClosed, agentError, approvalMode }
 
 final class NoticeItem extends TimelineItem {
-  const NoticeItem(super.seq, super.ts, this.kind, {this.text, this.reason, this.approvalMode});
+  const NoticeItem(super.seq, super.ts, this.kind, {this.text, this.reason, this.approvalMode, this.resumedFrom});
 
   final NoticeKind kind;
   final String? text;
   final String? reason;
+
+  /// For [NoticeKind.sessionStarted]: the PC conversation it goes on from.
+  final String? resumedFrom;
 
   /// For [NoticeKind.approvalMode].
   final ApprovalModeInfo? approvalMode;
@@ -172,11 +175,11 @@ List<TimelineItem> buildTimeline(Iterable<SessionNotification> events) {
         if (index != null) replace((items[index] as ToolCallItem).copyWith(resolution: resolved));
       case final TurnEnded end:
         items.add(TurnEndItem(event.seq, event.ts, end));
-      case SessionStateChanged(:final state, :final cwd, :final reason, :final message):
+      case SessionStateChanged(:final state, :final cwd, :final reason, :final message, :final resumedFrom):
         if (state == SessionState.closed) {
           items.add(NoticeItem(event.seq, event.ts, NoticeKind.sessionClosed, text: message, reason: reason));
         } else if (cwd != null) {
-          items.add(NoticeItem(event.seq, event.ts, NoticeKind.sessionStarted, text: cwd));
+          items.add(NoticeItem(event.seq, event.ts, NoticeKind.sessionStarted, text: cwd, resumedFrom: resumedFrom));
         }
       case AgentError(:final message):
         items.add(NoticeItem(event.seq, event.ts, NoticeKind.agentError, text: message));
@@ -216,6 +219,35 @@ class SessionTimeline {
   final bool hasOlder;
 
   late final List<TimelineItem> items = buildTimeline(events);
+
+  /// Different files edited since the user's last message.
+  int get filesChangedInLastTurn {
+    final files = <String>{};
+    for (final item in items.reversed) {
+      if (item is MessageItem && item.role == MessageRole.user) break;
+      if (item is ToolCallItem && item.call.changesFiles) {
+        files.addAll(item.call.locations.map((path) => path.replaceAll(r'\', '/').toLowerCase()));
+      }
+    }
+    return files.length;
+  }
+
+  /// When the user last asked for something.
+  DateTime? get lastAskedAt {
+    for (final item in items.reversed) {
+      if (item is MessageItem && item.role == MessageRole.user) return item.ts;
+    }
+    return null;
+  }
+
+  /// The tool call the agent made last in this turn.
+  ToolCallItem? get lastTool {
+    for (final item in items.reversed) {
+      if (item is ToolCallItem) return item;
+      if (item is MessageItem && item.role == MessageRole.user) return null;
+    }
+    return null;
+  }
 
   int? get firstSeq => events.isEmpty ? null : events.first.seq;
 

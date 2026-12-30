@@ -15,8 +15,220 @@ import '../protocol/connection_diagnosis.dart'
         StepState;
 import '../protocol/models.dart' show AgentAvailability;
 
+enum AppLanguage {
+  tr('Türkçe', 'tr-TR'),
+  en('English', 'en-US');
+
+  const AppLanguage(this.title, this.speechTag);
+
+  final String title;
+
+  /// For the phone's speech recognition and reading aloud.
+  final String speechTag;
+}
+
 abstract final class S {
+  /// The language every text below is given in; set by the app before it builds.
+  static AppLanguage language = AppLanguage.tr;
+
+  static String _t(String tr, String en) => language == AppLanguage.tr ? tr : en;
+
   static const appTitle = 'kumanda';
+
+  // -------------------------------------------------------------- home
+  static String get navNow => _t('Şimdi', 'Now');
+  static String get navProjects => _t('Projeler', 'Projects');
+  static String get pcOnline => _t('Bilgisayar açık', 'PC connected');
+  static String get pcConnecting => _t('Bağlanıyor…', 'Connecting…');
+  static String get pcOffline => _t('Bilgisayara ulaşılamıyor', 'PC not reachable');
+  static String get waitingForYou => _t('Seni bekliyor', 'Waiting for you');
+  static String get workingNow => _t('Çalışıyor', 'Working');
+  static String get doneToday => _t('Bugün bitenler', 'Finished today');
+  static String get readyToContinue => _t('Açık işler', 'Open tasks');
+  static String get onThePc => _t('Bilgisayardaki konuşmalar', 'Conversations on the PC');
+  static String get allOfThem => _t('Hepsi', 'All');
+  static String get nothingYetTitle => _t('Henüz bir iş yok', 'Nothing here yet');
+  static String get nothingYetBody => _t(
+    'Aşağıdaki "Yeni iş" ile bilgisayarındaki ajana ne yapmasını istediğini söyle. '
+        'İzin gerektiğinde burada görürsün.',
+    'Tap "New task" below and tell the agent on your PC what to do. '
+        'When it needs permission, you will see it here.',
+  );
+  static String get newTask => _t('Yeni iş', 'New task');
+  static String get untitledTask => _t('Yeni oturum', 'New session');
+  static String get seeDetails => _t('Ayrıntıya bak', 'See details');
+  static String get lookFirst => _t(
+    'Bu işlem riskli olabilir. Onaylamadan önce ayrıntısına bak.',
+    'This could be risky. Look at the details before approving.',
+  );
+  static String get liveNow => _t('şu an yazılıyor', 'being written now');
+  static String get history => _t('Bütün oturumlar', 'All sessions');
+  static String get justStarted => _t('Başlıyor…', 'Starting…');
+
+  static String turnSummary({required int files, required bool passed, required bool failed}) => [
+    if (files > 0) _t('$files dosya değişti', files == 1 ? '1 file changed' : '$files files changed'),
+    if (passed) _t('testler geçti', 'tests passed'),
+    if (failed) _t('testler geçmedi', 'tests did not pass'),
+  ].join(', ');
+
+  // --------------------------------------------- what the agent wants, plainly
+  static String get wantsInstall => _t('Paket kurmak istiyor', 'Wants to install a package');
+  static String get wantsInstallHelp => _t(
+    'İnternetten hazır kod indirip projeye ya da bilgisayara kurar.',
+    'Downloads ready-made code from the internet and installs it.',
+  );
+  static String get wantsTests => _t('Testleri çalıştırmak istiyor', 'Wants to run the tests');
+  static String get wantsTestsHelp =>
+      _t('Projenin doğru çalışıp çalışmadığını kontrol eder.', 'Checks whether the project works correctly.');
+  static String get wantsBuild => _t('Projeyi derlemek istiyor', 'Wants to build the project');
+  static String get wantsBuildHelp =>
+      _t('Koddan çalışan bir program üretir.', 'Turns the code into a working program.');
+  static String get wantsCommit => _t('Değişiklikleri kaydetmek istiyor (commit)', 'Wants to save the changes (commit)');
+  static String get wantsCommitHelp => _t(
+    'Yapılanları projenin geçmişine ekler. Bilgisayarında kalır, internete gitmez.',
+    "Adds the work to the project's history. It stays on your PC.",
+  );
+  static String get wantsPush => _t('İnternete göndermek istiyor (push)', 'Wants to send it online (push)');
+  static String get wantsPushHelp => _t(
+    'Commitleri GitHub gibi bir siteye yollar; depo herkese açıksa herkes görebilir.',
+    'Sends the commits to a site like GitHub; if the repository is public, anyone can see them.',
+  );
+  static String get wantsDelete => _t('Dosya silmek istiyor', 'Wants to delete files');
+  static String get wantsDeleteHelp =>
+      _t('Silinen dosyalar geri gelmeyebilir. Hangileri olduğuna bak.', 'Deleted files may be gone for good. Check which ones.');
+  static String get wantsSeveral => _t('Birkaç komut çalıştırmak istiyor', 'Wants to run several commands');
+  static String get wantsSeveralHelp =>
+      _t('Komutları sırayla çalıştırır. Hepsini okumadan onaylama.', 'Runs them one after another. Read them all first.');
+  static String get wantsCommand => _t('Bir komut çalıştırmak istiyor', 'Wants to run a command');
+  static String get wantsCommandHelp => _t(
+    'Komut bilgisayarında senin yetkilerinle çalışır. Ne yaptığını bilmiyorsan reddet ve ajana sor.',
+    'It runs on your PC with your rights. If you are not sure what it does, deny it and ask the agent.',
+  );
+  static String wantsEdit(String file) =>
+      file.isEmpty ? _t('Dosya değiştirmek istiyor', 'Wants to change a file') : _t('$file dosyasını değiştirmek istiyor', 'Wants to change $file');
+  static String get wantsEditHelp =>
+      _t('Yeşil satırlar eklenecek, kırmızı satırlar silinecek.', 'Green lines are added, red lines are removed.');
+  static String wantsRead(String file) =>
+      file.isEmpty ? _t('Dosya okumak istiyor', 'Wants to read a file') : _t('$file dosyasını okumak istiyor', 'Wants to read $file');
+  static String get wantsReadHelp => _t('Yalnızca bakar, bir şey değiştirmez.', 'Only looks, changes nothing.');
+  static String get wantsWeb => _t('İnternete bakmak istiyor', 'Wants to look something up online');
+  static String get wantsWebHelp =>
+      _t('Bir sayfayı okur ya da arama yapar.', 'Reads a page or runs a search.');
+  static String wantsOther(String tool) => _t('$tool aracını kullanmak istiyor', 'Wants to use the $tool tool');
+  static String get wantsOtherHelp =>
+      _t('Bu aracı tanımıyorum. Ayrıntısına bakıp öyle karar ver.', 'This tool is unknown to the app. Look at the details first.');
+
+  // ------------------------------------------------------ PC conversations
+  static String get conversationsEmpty => _t(
+    'Bu bilgisayarda izinli klasörlerde başlamış bir Claude konuşması yok.',
+    'No Claude conversation has been started in the allowed folders on this PC.',
+  );
+  static String get conversationsOld => _t(
+    'Bilgisayardaki kumanda eski bir sürüm; konuşmaları göstermek için onu güncelle.',
+    'kumanda on the PC is an older version; update it to see conversations.',
+  );
+  static String get conversationReadOnly => _t(
+    'Bu konuşma bilgisayarda sürüyor, burada canlı izliyorsun. Buradan yazarsan konuşmanın bir kopyası '
+        'telefonda devam eder; bilgisayardaki olduğu gibi kalır.',
+    'This conversation runs on the PC and you are following it live. If you write here, a copy of it '
+        'continues on the phone; the one on the PC stays as it is.',
+  );
+  static String get continueHere => _t('Buradan devam et…', 'Continue from here…');
+  static String get continueActiveTitle => _t('Bilgisayarda hâlâ çalışıyor', 'Still working on the PC');
+  static String get continueActiveBody => _t(
+    'Buradan başlatırsan aynı klasörde iki ajan birden çalışır ve birbirinin dosyasını değiştirebilir. '
+        'En iyisi bilgisayardaki işin bitmesini beklemek.',
+    'If you continue now, two agents work in the same folder and may change the same files. '
+        'It is best to wait until the PC is done.',
+  );
+  static String get continueAnyway => _t('Yine de devam et', 'Continue anyway');
+  static String get openEarlierConversation => _t('Önceki konuşmayı aç', 'Open the earlier conversation');
+  static String get jumpToEnd => _t('En sona git', 'Jump to the end');
+
+  // ------------------------------------------------------------- chat
+  static String steps(int total, {required int read, required int changed, required int ran, required int failed}) {
+    final parts = [
+      if (read > 0) _t('$read okudu', '$read read'),
+      if (changed > 0) _t('$changed değiştirdi', '$changed changed'),
+      if (ran > 0) _t('$ran komut', ran == 1 ? '1 command' : '$ran commands'),
+      if (failed > 0) _t('$failed başarısız', '$failed failed'),
+    ].join(', ');
+    final head = _t('$total adım', total == 1 ? '1 step' : '$total steps');
+    return parts.isEmpty ? head : '$head: $parts';
+  }
+
+  static String get finished => _t('Bitti', 'Done');
+  static String get seeChanges => _t('Değişenlere bak', 'See changes');
+  static String get copy => _t('Kopyala', 'Copy');
+  static String get copied => _t('Kopyalandı.', 'Copied.');
+  static String get continueHint => _t('Yaz ya da mikrofona dokunup söyle…', 'Type, or tap the microphone and speak…');
+
+  // ------------------------------------------------------------- voice
+  static String get speak => _t('Konuşarak yaz', 'Dictate');
+  static String get stopListening => _t('Dinlemeyi bitir', 'Stop listening');
+  static String get readAloud => _t('Sesli oku', 'Read aloud');
+  static String get stopReading => _t('Okumayı durdur', 'Stop reading');
+  static String get talk => _t('Karşılıklı konuş', 'Talk');
+  static String get talkListening => _t('Seni dinliyorum…', 'Listening…');
+  static String get talkWorking => _t('Çalışıyor. Bitince söyleyecek.', 'Working. It will tell you when done.');
+  static String get talkSpeaking => _t('Anlatıyor…', 'Speaking…');
+  static String get talkPaused => _t('Konuşmak için mikrofona dokun.', 'Tap the microphone to speak.');
+  static String get talkEnd => _t('Konuşmayı bitir', 'End talk');
+  static String get talkNeedsApproval =>
+      _t('İzin gerekiyor. Ekrana bakıp onaylaman lazım.', 'It needs permission. Please look at the screen and decide.');
+  static String get talkApprovalNote =>
+      _t('İzinler sesle verilmez, buradan dokunarak karar ver.', 'Permission is never given by voice; decide here.');
+  static String get voiceUnavailable =>
+      _t('Bu telefonda konuşma tanıma yok. Google uygulamasını kurup aç.', 'No speech recognition on this phone.');
+  static String get voiceDenied =>
+      _t('Mikrofon izni verilmedi. Telefon ayarlarından izin verebilirsin.', 'Microphone permission was not given.');
+  static String get voiceNothingHeard => _t('Bir şey duyamadım, tekrar söyler misin?', 'I heard nothing. Please try again.');
+  static String get voiceNetwork =>
+      _t('Konuşma tanıma için internet gerekiyor.', 'Speech recognition needs the internet.');
+  static String get voiceFailed => _t('Ses özelliği çalışmadı, tekrar dene.', 'Voice did not work, try again.');
+
+  // ---------------------------------------------------------- projects
+  static String get projectsEmpty => _t(
+    'Bilgisayarda izinli klasör yok. Bilgisayardaki kumanda ayarlarından bir klasör ekle.',
+    'No allowed folder on the PC. Add one in the kumanda settings there.',
+  );
+  static String get otherFolder => _t('Başka klasör seç', 'Pick another folder');
+  static String get pickThisFolder => _t('Bu klasörü seç', 'Pick this folder');
+  static String get pickFolderTitle => _t('Klasör seç', 'Pick a folder');
+  static String get tabAgents => _t('Ajanlar', 'Agents');
+  static String get tabFiles => _t('Dosyalar', 'Files');
+  static String get tabChanged => _t('Değişen', 'Changed');
+  static String openTasks(int count) => _t('$count açık iş', count == 1 ? '1 open task' : '$count open tasks');
+  static String get noTasksInProject =>
+      _t('Bu projede henüz iş yok. Aşağıya yaz ya da hazır işlerden birine dokun.', 'No tasks here yet. Write one below or tap a ready-made one.');
+  static String get newTaskHint => _t('Ne yapılsın?', 'What should be done?');
+  static String get readyJobs => _t('Hazır işler', 'Ready-made tasks');
+  static String get addJob => _t('Ekle', 'Add');
+  static String get jobNameLabel => _t('Kısa ad', 'Short name');
+  static String get jobTextLabel => _t('Ajana ne söylensin?', 'What should the agent be told?');
+  static String get jobAddTitle => _t('Hazır iş ekle', 'Add a ready-made task');
+  static String get jobDeleteQuestion => _t('Bu hazır iş silinsin mi?', 'Delete this ready-made task?');
+  static String get openTerminalHere => _t('Bu klasörde terminal aç', 'Open a terminal here');
+  static String get jobTests => _t('Testleri çalıştır', 'Run the tests');
+  static String get jobTestsText => _t(
+    'Projenin testlerini çalıştır. Geçmeyen varsa nedenini kısaca, düz bir dille anlat. Kodu değiştirme.',
+    'Run the tests of this project. If any fail, explain why briefly in plain words. Do not change the code.',
+  );
+  static String get jobBugs => _t('Hataları bul', 'Find bugs');
+  static String get jobBugsText => _t(
+    'Projedeki en önemli hataları bul, en ciddiden başlayarak kısa bir liste yap. Kodu değiştirme.',
+    'Find the most important bugs in this project and list them, worst first. Do not change the code.',
+  );
+  static String get jobWhat => _t('Ne değişti?', 'What changed?');
+  static String get jobWhatText => _t(
+    'Son değişiklikleri (commit edilmemiş olanlar ve son commitler) teknik bilmeyen birine anlatır gibi kısaca özetle.',
+    'Sum up the recent changes (uncommitted ones and the latest commits) briefly, as if to a non-technical person.',
+  );
+  static String get jobExplain => _t('Projeyi anlat', 'Explain the project');
+  static String get jobExplainText => _t(
+    'Bu proje ne işe yarıyor, nasıl çalıştırılır ve nerede kaldı? Kısaca, düz bir dille anlat.',
+    'What is this project for, how is it run, and where was it left off? Explain briefly in plain words.',
+  );
 
   // ------------------------------------------------------------ common
   static const cancel = 'Vazgeç';

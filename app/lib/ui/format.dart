@@ -77,10 +77,21 @@ String formatBytes(int? bytes) {
 
 String prettyJson(Object? value) => const JsonEncoder.withIndent('  ').convert(value);
 
+/// The command a tool call runs, if it runs one.
+/// Claude, Codex and Gemini CLI say `command`; agy says `CommandLine`.
+String? toolCommand(ToolCall call) {
+  final input = call.rawInput;
+  final command = input['command'] ?? input['CommandLine'] ?? input['commandLine'];
+  return switch (command) {
+    final String text => text,
+    final List<Object?> parts when parts.isNotEmpty => parts.join(' '),
+    _ => null,
+  };
+}
+
 /// The most telling part of a tool's input: the command, the new file content, the edit.
 String toolInputPreview(ToolCall call) {
   final input = call.rawInput;
-  // Claude, Codex and Gemini CLI say `command`; agy says `CommandLine`.
   final command = input['command'] ?? input['CommandLine'] ?? input['commandLine'];
   if (command is String) return command;
   final content = input['content'];
