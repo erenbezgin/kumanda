@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS audit_by_ts ON audit(ts);
 """
 _MAX_SEQ = 2**63 - 1  # SQLite's largest integer
 AUDIT_MAX_ROWS = 10_000
+TITLE_MAX_CHARS = 120
+_CHANGING_KINDS = frozenset({"edit", "delete", "move"})
 AUDIT_STARTED = "started"
 # Keys that could carry file content, hashes, search text, terminal I/O or secrets (TASARIM §6).
 _FORBIDDEN_AUDIT_KEYS = frozenset({
@@ -182,6 +184,49 @@ class Store:
 
     def count_events_after(self, after_seq: int | None) -> int:
         return int(self._db.execute("SELECT COUNT(*) FROM events WHERE seq > ?", (after_seq or 0,)).fetchone()[0])
+
+    def session_digest(self, session_id: str) -> dict[str, Any]:
+        """What a session list shows without opening the session: the first request and the last finished turn."""
+
+        def one(sql: str, *args: Any) -> tuple[int, str, dict[str, Any]] | None:
+            row = self._db.execute(
+                f"SELECT seq, ts, payload FROM events WHERE session_id = ? AND {sql} LIMIT 1", (session_id, *args)
+            ).fetchone()
+            return None if row is None else (row["seq"], row["ts"], json.loads(row["payload"])["params"]["update"])
+
+        first = one("kind = 'user_message_chunk' ORDER BY seq")
+        end = one("kind = 'turn_end' ORDER BY seq DESC")
+        title = None
+        if first is not None:
+            title = " ".join(str((first[2].get("content") or {}).get("text") or "").split())[:TITLE_MAX_CHARS] or None
+        if end is None:
+            return {"title": title, "lastTurn": None}
+        seq, ts, update = end
+        asked = one("kind = 'user_message_chunk' AND seq < ? ORDER BY seq DESC", seq)
+        rows = self._db.execute(
+            "SELECT payload FROM events WHERE session_id = ? AND kind = 'tool_call' AND seq > ? AND seq < ?",
+            (session_id, asked[0] if asked else 0, seq),
+        ).fetchall()
+        changed: set[str] = set()
+        for row in rows:
+            call = json.loads(row["payload"])["params"]["update"]
+            if call.get("kind") in _CHANGING_KINDS:
+                changed.update(
+                    str(place["path"]).replace("\\", "/").lower()
+                    for place in call.get("locations") or []
+                    if isinstance(place, Mapping) and place.get("path")
+                )
+        check = one("kind = 'verification' AND seq > ? ORDER BY seq DESC", seq)
+        return {
+            "title": title,
+            "lastTurn": {
+                "status": update.get("status"),
+                "endedAt": ts,
+                "durationMs": update.get("durationMs"),
+                "changedFiles": len(changed),
+                "verification": None if check is None else check[2].get("state"),
+            },
+        }
 
     def session_events(self, session_id: str) -> list[dict[str, Any]]:
         rows = self._db.execute(

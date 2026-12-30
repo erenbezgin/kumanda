@@ -202,7 +202,10 @@ class SessionManager:
 
     def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
         defined = checks.load(self.config.data_dir)
-        return [self._info(r, defined_checks=defined) for r in self.store.list_sessions(limit)]
+        return [
+            {**self._info(r, defined_checks=defined), **self.store.session_digest(r["id"])}
+            for r in self.store.list_sessions(limit)
+        ]
 
     def history(self, session_id: str, before_seq: int | None, limit: int) -> tuple[list[dict[str, Any]], bool]:
         """Stored ``session/update`` params of one session (open or closed), oldest first."""

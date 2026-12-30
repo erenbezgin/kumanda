@@ -179,6 +179,10 @@ Ayrıntılar:
   seçilmemişse agent'ın bildirdiği model (Claude, Codex) kaydedilir. Aynı klasörde, aynı ya da farklı agent'larla
   birden fazla oturum aynı anda açık olabilir; köprü bunu engellemez, istemci
   kullanıcıyı uyarmalıdır (agent'lar aynı dosyaları değiştirebilir).
+- **`session/list`** ve `initialize.sessions` her oturumda ayrıca `title` (ilk isteğin ilk 120
+  karakteri, yoksa `null`) ve `lastTurn` döner: `{status, endedAt, durationMs, changedFiles,
+  verification}` ya da biten iş yoksa `null`. `verification` yalnız o işten sonraki kontrolün
+  durumudur (`passed`, `failed`...), yoksa `null`.
 - **`session/prompt`**: `prompt` şimdilik yalnızca `{"type": "text", "text": "..."}`
   bloklarından oluşabilir. Bir oturumda aynı anda tek prompt çalışır, ikincisi
   `-32003` alır. ACP'de olduğu gibi cevap turn bittiğinde gelir. İstemci bu arada
