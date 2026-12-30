@@ -14,19 +14,25 @@ import '../protocol/models.dart';
 import '../state/bridge_store.dart';
 import '../state/providers.dart';
 import '../state/session_choices.dart';
+import '../state/timeline.dart';
 import 'format.dart';
 import 'git/changes_view.dart';
+import 'talk_screen.dart';
 import 'widgets/agent_style.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/approval_mode.dart';
+import 'widgets/composer.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/shared_folder_warning.dart';
 import 'widgets/timeline_tiles.dart';
 
 class SessionScreen extends ConsumerStatefulWidget {
-  const SessionScreen({super.key, required this.sessionId, this.initialPermissionId});
+  const SessionScreen({super.key, required this.sessionId, this.initialPermissionId, this.firstPrompt});
 
   final String sessionId;
+
+  /// Sent once when the screen opens: what the user already typed to start this session.
+  final String? firstPrompt;
   final String? initialPermissionId;
 
   @override
@@ -46,7 +52,14 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     super.initState();
     _notifications = ref.read(notificationControllerProvider);
     _notifications.setActiveSession(_id);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureHistory());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ensureHistory();
+      final first = widget.firstPrompt;
+      if (first != null && mounted) {
+        _prompt.text = first;
+        _send();
+      }
+    });
   }
 
   @override
@@ -198,6 +211,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
     final info = state.sessions[_id];
     final timeline = state.timeline(_id);
     final items = timeline.items;
+    final rows = timelineRows(items);
     final approvals = state.approvalsFor(_id);
     final shownApproval = approvals.isEmpty
         ? null
@@ -243,15 +257,24 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             child: ListView.builder(
               reverse: true, // newest at the bottom, and it stays there as events arrive
               padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: items.length + 1,
+              itemCount: rows.length + 1,
               itemBuilder: (context, index) {
-                if (index == items.length) return header;
-                final item = items[items.length - 1 - index];
-                return TimelineTile(
-                  key: ValueKey(item.seq),
-                  item: item,
-                  showNoTest: info != null && !info.verification.defined,
-                );
+                if (index == rows.length) return header;
+                final row = rows[rows.length - 1 - index];
+                final key = ValueKey(row.seq);
+                final noTest = info != null && !info.verification.defined;
+                return switch (row) {
+                  StepsRow(:final steps) => StepsTile(key: key, steps: steps),
+                  ItemRow(item: TurnEndItem(:final end), :final changedFiles?) when end.status == TurnStatus.completed =>
+                    DoneCard(
+                      key: key,
+                      end: end,
+                      changedFiles: changedFiles,
+                      showNoTest: noTest,
+                      onChanges: () => DefaultTabController.of(context).animateTo(1),
+                    ),
+                  ItemRow(:final item) => TimelineTile(key: key, item: item, showNoTest: noTest),
+                };
               },
             ),
           ),
@@ -274,22 +297,22 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
               ),
             ),
           ],
-          SafeArea(
-            top: false,
-            child: open
-                ? _PromptBar(
-                    agent: agentTitle,
-                    controller: _prompt,
-                    running: running,
-                    canSend: connected && sessionState == SessionState.idle && !_sending,
-                    onSend: _send,
-                    onStop: connected ? _cancel : null,
-                  )
-                : Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
-                  ),
-          ),
+          if (open)
+            Composer(
+              controller: _prompt,
+              hint: S.continueHint,
+              canSend: connected && sessionState == SessionState.idle && !_sending,
+              onSend: _send,
+              above: running ? _WorkingBar(agent: agentTitle, onStop: connected ? _cancel : null) : null,
+            )
+          else
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(S.sessionIsClosed, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+              ),
+            ),
         ],
       ),
     );
@@ -306,11 +329,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(info == null ? _id : folderName(info.cwd), overflow: TextOverflow.ellipsis),
+                    Text(
+                      info == null ? _id : info.title ?? folderName(info.cwd),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     Text(
                       info == null
                           ? ''
                           : [
+                              if (info.title != null) folderName(info.cwd),
                               agentTitle,
                               S.sessionState(sessionState.name),
                               if (options.isNotEmpty) options,
@@ -331,6 +359,16 @@ class _SessionScreenState extends ConsumerState<SessionScreen> {
             ],
           ),
           actions: [
+            if (open)
+              IconButton(
+                tooltip: S.talk,
+                icon: const Icon(Icons.record_voice_over_outlined),
+                onPressed: connected
+                    ? () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => TalkScreen(sessionId: _id)),
+                      )
+                    : null,
+              ),
             if (info != null && ides.isNotEmpty)
               PopupMenuButton<IdeInfo>(
                 tooltip: S.openOnPc,
@@ -437,64 +475,26 @@ class _HistoryHeader extends StatelessWidget {
   }
 }
 
-class _PromptBar extends StatelessWidget {
-  const _PromptBar({
-    required this.agent,
-    required this.controller,
-    required this.running,
-    required this.canSend,
-    required this.onSend,
-    required this.onStop,
-  });
+class _WorkingBar extends StatelessWidget {
+  const _WorkingBar({required this.agent, required this.onStop});
 
   final String agent;
-  final TextEditingController controller;
-  final bool running;
-  final bool canSend;
-  final VoidCallback onSend;
   final VoidCallback? onStop;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      color: theme.colorScheme.surfaceContainer,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (running) ...[
-            const LinearProgressIndicator(minHeight: 2),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(child: Text(S.agentWorking(agent), style: theme.textTheme.bodySmall)),
-                  TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: const Text(S.stop)),
-                ],
-              ),
-            ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const LinearProgressIndicator(minHeight: 2),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+        child: Row(
+          children: [
+            Expanded(child: Text(S.agentWorking(agent), style: Theme.of(context).textTheme.bodySmall)),
+            TextButton.icon(onPressed: onStop, icon: const Icon(Icons.stop), label: const Text(S.stop)),
           ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: controller,
-                    minLines: 1,
-                    maxLines: 6,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(hintText: S.promptHint(agent), isDense: true),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(tooltip: S.send, onPressed: canSend ? onSend : null, icon: const Icon(Icons.send)),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
-    );
-  }
+    ],
+  );
 }

@@ -254,7 +254,7 @@ void main() {
         },
       ],
     );
-    expect(find.text(S.turnCompleted), findsOneWidget);
+    expect(find.text(S.finished), findsOneWidget);
     expect(find.text(S.noVerificationTest), findsNothing);
   });
 }

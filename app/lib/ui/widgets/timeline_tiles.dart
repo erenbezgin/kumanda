@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../protocol/models.dart';
 import '../../state/timeline.dart';
+import '../conversation_screen.dart';
 import '../format.dart';
+import '../theme.dart';
+import 'chat_bubble.dart';
 import 'edit_preview.dart';
 
 class TimelineTile extends StatelessWidget {
@@ -20,7 +23,11 @@ class TimelineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (item) {
     final MessageItem message when message.role == MessageRole.thought => _ThoughtTile(message),
-    final MessageItem message => _MessageBubble(message),
+    final MessageItem message => ChatBubble(
+      id: 'm${message.seq}',
+      text: message.text,
+      mine: message.role == MessageRole.user,
+    ),
     final ToolCallItem tool => ToolCallTile(item: tool),
     final TurnEndItem end => _TurnEndTile(end.end, showNoTest: showNoTest),
     final VerificationItem check => VerificationTile(item: check),
@@ -28,31 +35,153 @@ class TimelineTile extends StatelessWidget {
   };
 }
 
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble(this.message);
+/// What the session screen shows as one row: an item, or an agent's steps in a row.
+sealed class TimelineRow {
+  const TimelineRow();
+  int get seq;
+}
 
-  final MessageItem message;
+final class ItemRow extends TimelineRow {
+  const ItemRow(this.item, {this.changedFiles});
+
+  final TimelineItem item;
+
+  /// For the turn end the user should notice: how many files that turn changed.
+  final int? changedFiles;
+
+  @override
+  int get seq => item.seq;
+}
+
+final class StepsRow extends TimelineRow {
+  const StepsRow(this.steps);
+  final List<TimelineItem> steps;
+
+  @override
+  int get seq => steps.first.seq;
+}
+
+bool _isStep(TimelineItem item) =>
+    item is ToolCallItem || (item is MessageItem && item.role == MessageRole.thought);
+
+/// Folds the tool calls and thoughts between two messages into one row.
+/// A single step stays as it is.
+List<TimelineRow> timelineRows(List<TimelineItem> items) {
+  final rows = <TimelineRow>[];
+  var steps = <TimelineItem>[];
+  void flush() {
+    if (steps.isEmpty) return;
+    rows.add(steps.length == 1 ? ItemRow(steps.single) : StepsRow(steps));
+    steps = [];
+  }
+
+  final lastEnd = items.lastIndexWhere((item) => item is TurnEndItem);
+  final askedAgain = items.lastIndexWhere((item) => item is MessageItem && item.role == MessageRole.user) > lastEnd;
+  final files = <String>{};
+  for (final (index, item) in items.indexed) {
+    if (item is MessageItem && item.role == MessageRole.user) files.clear();
+    if (item is ToolCallItem && item.call.changesFiles) {
+      files.addAll(item.call.locations.map((path) => path.replaceAll(r'\', '/').toLowerCase()));
+    }
+    if (_isStep(item)) {
+      steps.add(item);
+      continue;
+    }
+    flush();
+    rows.add(ItemRow(item, changedFiles: index == lastEnd && !askedAgain ? files.length : null));
+  }
+  flush();
+  return rows;
+}
+
+/// "12 adım: 5 okudu, 3 değiştirdi", opening to the steps themselves.
+class StepsTile extends StatelessWidget {
+  const StepsTile({super.key, required this.steps});
+
+  final List<TimelineItem> steps;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final mine = message.role == MessageRole.user;
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * (mine ? 0.85 : 0.95)),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: mine ? colors.primaryContainer : colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: SelectableText(
-            message.text,
-            style: theme.textTheme.bodyMedium?.copyWith(color: mine ? colors.onPrimaryContainer : null),
-          ),
+    final tools = steps.whereType<ToolCallItem>().toList();
+    bool of(ToolCallItem t, Set<ToolKind> kinds) => kinds.contains(t.call.kind);
+    final running = tools.where((t) => t.status == ToolCallStatus.inProgress || t.status == ToolCallStatus.pending);
+    final waiting = tools.any((t) => t.awaitingApproval);
+    final failed = tools.where((t) => t.status == ToolCallStatus.failed).length;
+    final colors = StatusColors.of(context);
+    return ExpansionTile(
+      dense: true,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      leading: waiting
+          ? Icon(Icons.hourglass_top, size: 20, color: colors.waiting.text)
+          : running.isNotEmpty
+          ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: colors.working.text))
+          : const Icon(Icons.checklist, size: 20),
+      title: Text(
+        S.steps(
+          steps.length,
+          read: tools.where((t) => of(t, {ToolKind.read, ToolKind.search, ToolKind.fetch})).length,
+          changed: tools.where((t) => of(t, {ToolKind.edit})).length,
+          ran: tools.where((t) => of(t, {ToolKind.execute})).length,
+          failed: failed,
+        ),
+        style: theme.textTheme.bodySmall,
+      ),
+      subtitle: running.isEmpty
+          ? null
+          : Text(
+              running.last.call.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+      children: [for (final step in steps) TimelineTile(key: ValueKey(step.seq), item: step)],
+    );
+  }
+}
+
+/// The end of the newest turn, big enough to notice from across the room.
+class DoneCard extends StatelessWidget {
+  const DoneCard({super.key, required this.end, required this.changedFiles, this.showNoTest = false, this.onChanges});
+
+  final TurnEnded end;
+  final int changedFiles;
+  final bool showNoTest;
+  final VoidCallback? onChanges;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final done = StatusColors.of(context).done;
+    final facts = [
+      if (changedFiles > 0) S.turnSummary(files: changedFiles, passed: false, failed: false),
+      if (end.durationMs != null) formatDuration(end.durationMs!),
+      if (S.stopReason(end.stopReason).isNotEmpty) S.stopReason(end.stopReason),
+      if (showNoTest) S.noVerificationTest,
+    ].join(' · ');
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      elevation: 0,
+      color: done.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Icon(Icons.check_circle, color: done.text),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.finished, style: theme.textTheme.titleSmall?.copyWith(color: done.text)),
+                  if (facts.isNotEmpty) Text(facts, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+            if (changedFiles > 0 && onChanges != null)
+              TextButton(onPressed: onChanges, child: Text(S.seeChanges)),
+          ],
         ),
       ),
     );
@@ -278,7 +407,7 @@ class VerificationTile extends StatelessWidget {
     final running = check.state == VerificationState.running;
     final (IconData icon, String label, Color color) = switch (check.state) {
       VerificationState.running => (Icons.pending_outlined, S.verificationRunning, colors.primary),
-      VerificationState.passed => (Icons.verified_outlined, S.verificationPassed, colors.primary),
+      VerificationState.passed => (Icons.verified_outlined, S.verificationPassed, StatusColors.of(context).done.text),
       VerificationState.failed => (Icons.cancel_outlined, S.verificationFailed(check.exitCode), colors.error),
       VerificationState.timeout => (Icons.timer_off_outlined, S.verificationTimeout, colors.tertiary),
       VerificationState.cancelled => (Icons.stop_circle_outlined, S.verificationCancelled, colors.outline),
@@ -355,6 +484,18 @@ class _NoticeTile extends StatelessWidget {
       NoticeKind.agentError => S.agentErrorNotice(notice.text ?? ''),
       NoticeKind.approvalMode => S.modeChangedNotice(notice.approvalMode?.mode ?? 'ask', notice.reason),
     };
+    final resumedFrom = notice.resumedFrom;
+    if (resumedFrom != null) {
+      return Center(
+        child: TextButton.icon(
+          icon: const Icon(Icons.history),
+          label: Text(S.openEarlierConversation),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => ConversationScreen(conversationId: resumedFrom)),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Container(
