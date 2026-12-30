@@ -378,7 +378,7 @@ SQLite'a yazılır.
 | `agent_thought_chunk` | `content` (düşünme metni) | ACP |
 | `tool_call` | `toolCallId`, `title`, `kind`, `status: "pending"`, `rawInput`, `locations?`, `content?` (ACP `diff` öğeleri: `{type: "diff", path, oldText, newText}`), `toolName`ᵘ, `parentToolCallId?`ᵘ | ACP |
 | `tool_call_update` | `toolCallId`, `status: "completed" \| "failed"`, `content?: [{type: "content", content: {type: "text", text}}]`, `parentToolCallId?`ᵘ | ACP |
-| `session_state` | `state: "idle" \| "running" \| "closed"`, `reason?`, `message?`, `agent?`, `cwd?` | uzantı |
+| `session_state` | `state: "idle" \| "running" \| "closed"`, `reason?`, `message?`, `agent?`, `cwd?`, `verification?`: `{defined}` (yalnız `idle`) | uzantı |
 | `turn_end` | aşağıda | uzantı |
 | `permission_requested` | `permissionId`, `toolCall`, `expiresAt` | uzantı |
 | `permission_resolved` | `permissionId`, `toolCallId`, `optionId`, `decidedBy`, `note?`, `reason?` | uzantı |

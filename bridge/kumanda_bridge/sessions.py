@@ -221,6 +221,10 @@ class SessionManager:
 
     def _set_state(self, session_id: str, state: str, **extra: Any) -> None:
         self.store.update_session(session_id, state=state)
+        if state == s.STATE_IDLE:  # a new session, or a check set or removed since the last turn
+            row = self.store.get_session(session_id) or {}
+            check = checks.match_root(row.get("cwd") or "", checks.load(self.config.data_dir))
+            extra["verification"] = {"defined": check is not None}
         self.emit(session_id, {"sessionUpdate": s.SESSION_STATE, "state": state, **extra})
 
     def _mark_closed(self, session_id: str, reason: str, message: str | None = None) -> None:

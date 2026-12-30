@@ -599,6 +599,8 @@ def test_no_rpc_method_can_set_a_check_command(tmp_path):
             # Passing command to verification/run is ignored; only defined-cmd runs.
             peer.rpc(2000, "session/new", cwd=str(proj))
             sid = peer.response(2000)["result"]["sessionId"]
+            idle = [u for m in peer.updates if (u := m["params"]["update"])["sessionUpdate"] == schema.SESSION_STATE]
+            assert idle[-1]["verification"] == {"defined": True}  # phones must not call this "no test"
             peer.rpc(2001, schema.M_VERIFICATION_RUN, sessionId=sid, command="echo INJECTED")
             result = peer.response(2001)["result"]
             assert result["state"] == schema.VERIFICATION_PASSED
